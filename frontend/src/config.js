@@ -2,7 +2,9 @@ import { defineChain } from 'viem';
 
 const trimSlash = (url) => (url || '').replace(/\/+$/, '');
 
-const rawApiUrl = trimSlash(import.meta.env.VITE_API_URL || 'http://localhost:8000');
+const rawApiUrl = trimSlash(
+  import.meta.env.VITE_API_URL || 'https://monad-2p4x.onrender.com'
+);
 
 function deriveWsBase(httpUrl) {
   if (httpUrl.startsWith('https://')) {
@@ -17,12 +19,12 @@ function deriveWsBase(httpUrl) {
 const wsBase = deriveWsBase(rawApiUrl);
 
 export const CONFIG = {
-  MOCK_MODE: String(import.meta.env.VITE_MOCK_MODE ?? 'true').toLowerCase() === 'true',
+  MOCK_MODE: String(import.meta.env.VITE_MOCK_MODE ?? 'false').toLowerCase() === 'true',
   API_URL: rawApiUrl,
   WS_STAGE_URL: `${wsBase}/ws/stage`,
   WS_PLAY_URL: `${wsBase}/ws/play`,
   CONTRACT_ADDRESS:
-    import.meta.env.VITE_CONTRACT_ADDRESS || '0x0000000000000000000000000000000000000000',
+    import.meta.env.VITE_CONTRACT_ADDRESS || '0x5f4c37c2936019a74186bcc699be3642aefbc210',
   RPC_URL: import.meta.env.VITE_RPC_URL || 'https://testnet-rpc.monad.xyz',
   EXPLORER_URL: trimSlash(
     import.meta.env.VITE_EXPLORER_URL || 'https://testnet.monadexplorer.com'

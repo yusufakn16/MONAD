@@ -278,7 +278,7 @@ export function SponsorFundModal({ onClose, onFund }) {
               <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 mb-1">
                 <span>FON TUTARI (MON)</span>
                 <div className="flex gap-1">
-                  {['0.05', '0.10', '0.25'].map((v) => (
+                  {['0.01', '0.05', '0.10', '0.25'].map((v) => (
                     <button
                       key={v}
                       type="button"
