@@ -130,16 +130,26 @@ contract PhantomRadar {
         require(roundActive, "Aktif tur yok");
 
         // 1. COMMIT-REVEAL DOGRULAMASI
-        bytes32 computedHash = keccak256(abi.encodePacked(_targetX, _targetY, _salt));
-        require(computedHash == currentCommitHash, "Commit hash uyusmadi!");
+        require(
+            keccak256(abi.encodePacked(_targetX, _targetY, _salt)) == currentCommitHash,
+            "Commit hash uyusmadi!"
+        );
 
         // 2. ON-CHAIN OKLID MESAFE DOGRULAMASI (dx^2 + dy^2 <= 1600)
+        validateWinner(_winner, _targetX, _targetY);
+
+        settleRound(_winner, _mvp, _targetX, _targetY);
+    }
+
+    function validateWinner(address _winner, uint16 _targetX, uint16 _targetY) private view {
         PingData memory p = lastPing[_winner];
         require(p.roundId == currentRoundId, "Kazanan bu turda ping atmadi!");
         int256 dx = int256(uint256(p.x)) - int256(uint256(_targetX));
         int256 dy = int256(uint256(p.y)) - int256(uint256(_targetY));
         require(dx * dx + dy * dy <= WIN_RADIUS_SQ, "Hedef yaricapi (40) disinda!");
+    }
 
+    function settleRound(address _winner, address _mvp, uint16 _targetX, uint16 _targetY) private {
         roundActive = false;
         uint256 total = prizePool;
         prizePool = 0;
