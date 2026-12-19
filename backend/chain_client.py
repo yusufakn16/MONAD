@@ -50,6 +50,7 @@ class MonadChainClient:
         self.swarm_nonces: Dict[str, Optional[int]] = {}
         self.swarm_locks: Dict[str, asyncio.Lock] = {}
         self.swarm_funded_set: Set[str] = set()
+        self.last_swarm_debug: Dict[str, Any] = {}
 
         # Mock state (sadece MOCK_MODE=true iken kullanilir)
         self._mock_round_id: int = 0
@@ -98,15 +99,17 @@ class MonadChainClient:
             return raw_hash if raw_hash.startswith("0x") else f"0x{raw_hash}"
         return "0x" + raw_hash.hex() if not raw_hash.hex().startswith("0x") else raw_hash.hex()
 
-    def _send_signed_raw_blocking(self, raw_tx_bytes: bytes) -> Tuple[str, Optional[Dict]]:
+    def _send_signed_raw_blocking(
+        self, raw_tx_bytes: bytes, allow_sync: bool = True
+    ) -> Tuple[str, Optional[Dict]]:
         """
         Once Monad'in eth_sendRawTransactionSync RPC metodunu dener (tek turda receipt).
-        Desteklenmezse standart eth_sendRawTransaction + hizli receipt polling yapar.
+        Desteklenmezse veya allow_sync=False ise standart eth_sendRawTransaction + receipt polling yapar.
         """
         assert self.w3 is not None
         raw_hex = "0x" + raw_tx_bytes.hex()
 
-        if self._sync_supported is not False:
+        if allow_sync and self._sync_supported is not False:
             try:
                 resp = self.w3.provider.make_request("eth_sendRawTransactionSync", [raw_hex])
                 if isinstance(resp, dict) and resp.get("result"):
@@ -123,7 +126,7 @@ class MonadChainClient:
 
         tx_hash_bytes = self.w3.eth.send_raw_transaction(raw_tx_bytes)
         receipt = self.w3.eth.wait_for_transaction_receipt(
-            tx_hash_bytes, timeout=25, poll_latency=0.2
+            tx_hash_bytes, timeout=25, poll_latency=0.25
         )
         return self._hex_hash(tx_hash_bytes), dict(receipt)
 
@@ -137,6 +140,7 @@ class MonadChainClient:
         tx_dict: Optional[Dict[str, Any]] = None,
         contract_fn: Any = None,
         value_wei: int = 0,
+        allow_sync: bool = True,
     ) -> Tuple[str, Dict[str, Any]]:
         assert self.w3 is not None and self.sponsor_account is not None
 
@@ -176,7 +180,9 @@ class MonadChainClient:
 
                 signed = self.sponsor_account.sign_transaction(tx)
                 try:
-                    tx_hash, receipt = self._send_signed_raw_blocking(signed.raw_transaction)
+                    tx_hash, receipt = self._send_signed_raw_blocking(
+                        signed.raw_transaction, allow_sync=allow_sync
+                    )
                     self.local_nonce += 1
                     return tx_hash, receipt or {}
                 except Exception:
@@ -413,49 +419,117 @@ class MonadChainClient:
 
     # ==================== PARALEL SWARM MOTORU (90 SN VIDEO KOZU) ====================
 
-    async def ensure_swarm_ready(self) -> int:
-        """12 adet gercek EVM cuzdani uretir ve henuz fonlanmayanlara 0.02 MON yollar."""
+    async def ensure_swarm_ready(self, target_count: Optional[int] = None) -> int:
+        """
+        Gercek EVM swarm cuzdanlarini uretir ve HER BIRININ ZINCIRDEKI GERCEK BAKİYESİNİ
+        dogrulayarak (gerekirse fonlayip) tum cuzdanlari paralel atisa hazir hale getirir.
+        """
         if not self.swarm_accounts:
             for _ in range(self.swarm_wallet_count):
                 acct = Account.create()
                 self.swarm_accounts.append(acct)
-                # Yeni uretilen cuzdanin nonce'i kesinlikle 0'dir (gereksiz RPC cagrisini onler)
                 self.swarm_nonces[acct.address] = 0
                 self.swarm_locks[acct.address] = asyncio.Lock()
 
+        limit = min(target_count or self.swarm_wallet_count, len(self.swarm_accounts))
         if self.mock_mode:
-            for acct in self.swarm_accounts:
+            for acct in self.swarm_accounts[:limit]:
                 self.swarm_funded_set.add(acct.address)
-            return len(self.swarm_accounts)
+            return limit
 
-        # Dinamik fonlama: Monad gas_limit uzerinden pesin ucret kestigi icin
-        # canli gasPrice'a gore en az 4 ping'lik (+ taban 0.08 MON) bakiye garantile
+        assert self.w3 is not None and self.sponsor_account is not None
+
+        # 1) Canli gasPrice ve her ping icin gereken kesin maliyeti hesapla
         live_gas_price = await asyncio.to_thread(self._get_gas_price_blocking)
-        min_for_4_pings = 85_000 * live_gas_price * 4
-        value_wei = max(int(self.swarm_fund_mon * Decimal(10**18)), min_for_4_pings)
+        single_ping_cost = 85_000 * live_gas_price
+        min_needed_wei = single_ping_cost * 2  # en az 2 pinglik garanti
+        target_fund_wei = max(
+            int(Decimal("0.06") * Decimal(10**18)),
+            single_ping_cost * 4,
+        )
 
-        funded_any = False
-        for acct in self.swarm_accounts:
-            if acct.address in self.swarm_funded_set:
-                continue
-            for attempt in range(2):
-                try:
-                    await self._send_sponsor_tx(
-                        {"to": acct.address, "value": value_wei, "gas": 21_000}
+        # 2) Hangi cuzdanlarin bakiyesi yetersiz? Gercek zincir bakiyesine bak!
+        def _check_balances() -> List[int]:
+            assert self.w3 is not None
+            return [
+                int(self.w3.eth.get_balance(acct.address))
+                for acct in self.swarm_accounts[:limit]
+            ]
+
+        balances = await asyncio.to_thread(_check_balances)
+        to_fund = [
+            acct for acct, bal in zip(self.swarm_accounts[:limit], balances)
+            if bal < min_needed_wei
+        ]
+
+        fund_errors: List[str] = []
+        if to_fund:
+            # Sponsor'dan tum eksik cuzdanlara ardisik nonce ile hizli toplu fonlama
+            async with self.tx_lock:
+                def _fund_all_blocking() -> List[str]:
+                    assert self.w3 is not None and self.sponsor_account is not None
+                    errs: List[str] = []
+                    nonce = self.w3.eth.get_transaction_count(
+                        self.sponsor_account.address, "pending"
                     )
-                    self.swarm_funded_set.add(acct.address)
-                    funded_any = True
-                    await asyncio.sleep(0.06)
-                    break
-                except Exception:
-                    if attempt == 1:
-                        raise
-                    await asyncio.sleep(0.4)
+                    tx_hashes = []
+                    for acct in to_fund:
+                        tx = {
+                            "from": self.sponsor_account.address,
+                            "to": acct.address,
+                            "value": target_fund_wei,
+                            "gas": 21_000,
+                            "gasPrice": live_gas_price,
+                            "nonce": nonce,
+                            "chainId": self.chain_id,
+                        }
+                        signed = self.sponsor_account.sign_transaction(tx)
+                        try:
+                            h = self.w3.eth.send_raw_transaction(signed.raw_transaction)
+                            tx_hashes.append(h)
+                            nonce += 1
+                            time.sleep(0.05)
+                        except Exception as exc:
+                            errs.append(f"{acct.address[:8]}: {exc}")
+                            # Nonce'u tazele
+                            try:
+                                nonce = self.w3.eth.get_transaction_count(
+                                    self.sponsor_account.address, "pending"
+                                )
+                            except Exception:
+                                pass
+                            time.sleep(0.25)
 
-        # Monad Asynchronous Execution: tum RPC replikalarinda bakiye kesinlessin (0.6s finality x 2)
-        if funded_any:
-            await asyncio.sleep(1.2)
-        return len(self.swarm_accounts)
+                    self.local_nonce = nonce
+                    # Son gonderilen fonlama TX'inin kesinlesmesini bekle (Monad 0.6s finality)
+                    if tx_hashes:
+                        try:
+                            self.w3.eth.wait_for_transaction_receipt(
+                                tx_hashes[-1], timeout=20, poll_latency=0.25
+                            )
+                        except Exception as exc:
+                            errs.append(f"receipt_wait: {exc}")
+                        time.sleep(0.8)
+                    return errs
+
+                fund_errors = await asyncio.to_thread(_fund_all_blocking)
+            balances = await asyncio.to_thread(_check_balances)
+
+        for acct, bal in zip(self.swarm_accounts[:limit], balances):
+            if bal >= min_needed_wei:
+                self.swarm_funded_set.add(acct.address)
+
+        self.last_swarm_debug = {
+            "gasPriceGwei": round(live_gas_price / 1e9, 2),
+            "targetFundMon": f"{Decimal(target_fund_wei) / Decimal(10**18):.4f}",
+            "readyCount": sum(1 for b in balances if b >= min_needed_wei),
+            "totalChecked": limit,
+            "sampleBalancesMon": [
+                f"{Decimal(b) / Decimal(10**18):.4f}" for b in balances[:4]
+            ],
+            "fundErrors": fund_errors[:3],
+        }
+        return limit
 
     async def send_swarm_batch(
         self, coords: List[Tuple[int, int, int]]

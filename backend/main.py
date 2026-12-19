@@ -346,6 +346,7 @@ async def health() -> Dict[str, Any]:
         "sponsorBalanceMon": await engine.chain.get_sponsor_balance_mon(),
         "fundedWallets": len(engine.chain.funded_addresses),
         "syncRpcSupported": engine.chain._sync_supported,
+        "swarmDebug": engine.chain.last_swarm_debug,
     }
 
 
@@ -505,7 +506,7 @@ async def admin_run_swarm(req: RunSwarmRequest) -> Dict[str, Any]:
     if not engine.round_active or engine.round_finishing:
         raise HTTPException(status_code=409, detail="Once aktif bir tur baslatin")
 
-    available = await engine.chain.ensure_swarm_ready()
+    available = await engine.chain.ensure_swarm_ready(req.count)
     count = min(req.count, available)
 
     # Her sensor farkli koordinat secer (guided=True ise mevcut parcacik bulutu etrafinda kesif yapar)
