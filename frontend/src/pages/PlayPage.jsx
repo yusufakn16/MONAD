@@ -266,7 +266,16 @@ export default function PlayPage() {
 
         setMyPings((prev) => [
           ...prev.slice(-4),
-          { id: tx.txHash, x: tx.x, y: tx.y, type: 'ping', hint, rssi },
+          {
+            id: tx.txHash,
+            x: tx.x,
+            y: tx.y,
+            type: 'ping',
+            hint,
+            rssi,
+            rssiDbm: res?.rssiDbm != null ? Number(res.rssiDbm) : null,
+            latencyMs: tx.latencyMs,
+          },
         ]);
 
         setFeedback({
@@ -384,293 +393,434 @@ export default function PlayPage() {
     );
   }
 
-  // --- ACTIVE MOBILE RADAR CONTROLLER ---
+  // --- ACTIVE MOBILE + DESKTOP RADAR CONTROLLER ---
   const mapLocked = !roundState.roundActive || wonLock;
 
   return (
-    <div className="min-h-dvh bg-[#050a0e] text-slate-100 flex flex-col max-w-md mx-auto px-3 py-3 gap-2.5">
-      {/* Top Status Bar */}
-      <header className="rounded-2xl border border-slate-800 bg-[#08121a] px-3 py-2.5 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                wsStatus === 'connected' ? 'bg-[#00ff9d]' : 'bg-amber-400 animate-ping'
+    <div className="min-h-dvh bg-[#07090d] text-zinc-100 flex items-center justify-center p-3 lg:p-5">
+      <div className="w-full max-w-md lg:max-w-5xl grid grid-cols-1 lg:grid-cols-[440px_1fr] gap-4 lg:gap-6 items-start">
+        {/* LEFT: Interactive Radar Controller (Full Mobile Experience) */}
+        <div className="flex flex-col gap-2.5 w-full">
+          {/* Top Status Bar */}
+          <header className="border border-zinc-800 bg-[#090b0f] px-3 py-2.5 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    wsStatus === 'connected' ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'
+                  }`}
+                />
+                <span className="text-xs font-bold text-white truncate">{nickname}</span>
+                <span className="text-[10px] font-mono text-zinc-500">
+                  {shortHex(walletAddress, 5, 3)}
+                </span>
+              </div>
+              <div className="text-[10px] font-mono text-zinc-400 mt-0.5 tabular-nums">
+                TUR #{roundState.roundId} · HAVUZ {roundState.prizePoolMon ?? '0.100'} MON
+              </div>
+            </div>
+
+            <div className="border border-zinc-700 bg-[#0c0f14] px-2.5 py-1 text-right shrink-0">
+              <div className="text-[9px] font-mono text-zinc-400 flex items-center justify-end gap-1">
+                <Wallet className="h-3 w-3 text-emerald-400" /> BAKİYE
+              </div>
+              <div className="text-xs font-mono font-bold text-zinc-100 tabular-nums">
+                {balanceMon == null ? '...' : `${balanceMon.toFixed(4)} MON`}
+              </div>
+            </div>
+          </header>
+
+          {/* Signal Feedback / Hint Strip */}
+          <div className="min-h-[46px] flex items-center">
+            {errorMsg ? (
+              <div className="w-full border border-rose-500/50 bg-rose-950/30 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span className="truncate">{errorMsg}</span>
+              </div>
+            ) : feedback?.type === 'jammer' ? (
+              <div className="w-full border border-rose-500/50 bg-rose-950/30 px-3 py-2 text-xs font-mono text-rose-200 flex items-center justify-between">
+                <span>{feedback.text}</span>
+                <a
+                  href={txExplorerUrl(feedback.txHash)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-rose-300 underline"
+                >
+                  TX
+                </a>
+              </div>
+            ) : feedback?.type === 'ping' ? (
+              <div
+                className={`w-full border px-3 py-2 text-xs font-mono flex items-center justify-between gap-2 ${
+                  hintStyle(feedback.hint).badge
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span className="font-bold">{hintStyle(feedback.hint).label}</span>
+                  <span className="opacity-85 tabular-nums">
+                    {feedback.rssiDbm != null
+                      ? `${feedback.rssiDbm.toFixed(1)} dBm`
+                      : `RSSI %${Math.round(feedback.rssi * 100)}`}
+                  </span>
+                  {feedback.jammed && (
+                    <span className="bg-rose-500/40 px-1 text-[10px]">PARAZİT</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                  <span className="text-emerald-300">+{feedback.infoGain.toFixed(1)} IG</span>
+                  <span className="opacity-80">{feedback.latencyMs}ms</span>
+                </div>
+              </div>
+            ) : (
+              <div className="w-full border border-zinc-800 bg-[#090b0f] px-3 py-2 text-xs font-mono text-zinc-400 text-center">
+                Haritada bir noktaya dokun → Monad&apos;a anlık {mode === 'ping' ? 'SOS Ping' : 'Jammer'} at
+              </div>
+            )}
+          </div>
+
+          {/* Interactive Circular Touch Radar Area over Erciyes Dağı */}
+          <div className="relative w-full aspect-square rounded-full border border-zinc-700/80 bg-[#07090d] overflow-hidden shadow-[inset_0_0_35px_rgba(0,0,0,0.85)] ring-1 ring-emerald-500/20">
+            <MountainMapLayer mapType="s" />
+            <div
+              onPointerDown={handleMapPointerDown}
+              className={`relative z-10 w-full h-full touch-none select-none ${
+                mapLocked || isSending ? 'cursor-not-allowed' : 'cursor-crosshair'
               }`}
-            />
-            <span className="text-xs font-bold text-white truncate">{nickname}</span>
-            <span className="text-[10px] font-mono text-slate-500">
-              {shortHex(walletAddress, 5, 3)}
-            </span>
-          </div>
-          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-            Tur #{roundState.roundId} · Havuz {roundState.prizePoolMon ?? '0.100'} MON
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-[#836ef9]/40 bg-[#836ef9]/15 px-2.5 py-1 text-right shrink-0">
-          <div className="text-[9px] font-mono text-[#c4b5fd] flex items-center justify-end gap-1">
-            <Wallet className="h-3 w-3" /> BAKİYE
-          </div>
-          <div className="text-xs font-mono font-bold text-white">
-            {balanceMon == null ? '...' : `${balanceMon.toFixed(4)} MON`}
-          </div>
-        </div>
-      </header>
-
-      {/* Signal Feedback / Hint Strip */}
-      <div className="min-h-[46px] flex items-center">
-        {errorMsg ? (
-          <div className="w-full rounded-xl border border-[#ff3b5c]/50 bg-[#ff3b5c]/15 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span className="truncate">{errorMsg}</span>
-          </div>
-        ) : feedback?.type === 'jammer' ? (
-          <div className="w-full rounded-xl border border-[#ff3b5c]/50 bg-[#ff3b5c]/15 px-3 py-2 text-xs font-mono text-rose-200 flex items-center justify-between">
-            <span>{feedback.text}</span>
-            <a
-              href={txExplorerUrl(feedback.txHash)}
-              target="_blank"
-              rel="noreferrer"
-              className="text-rose-300 underline"
             >
-              TX
-            </a>
-          </div>
-        ) : feedback?.type === 'ping' ? (
-          <div
-            className={`w-full rounded-xl border px-3 py-2 text-xs font-mono flex items-center justify-between gap-2 ${
-              hintStyle(feedback.hint).badge
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <span className="font-bold">{hintStyle(feedback.hint).label}</span>
-              <span className="opacity-85">
-                {feedback.rssiDbm != null
-                  ? `${feedback.rssiDbm.toFixed(1)} dBm`
-                  : `RSSI %${Math.round(feedback.rssi * 100)}`}
-              </span>
-              {feedback.jammed && (
-                <span className="rounded bg-[#ff3b5c]/40 px-1 text-[10px]">PARAZİT</span>
-              )}
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[#00ff9d]">+{feedback.infoGain.toFixed(1)} IG</span>
-              <span className="opacity-80">{feedback.latencyMs}ms</span>
-            </div>
-          </div>
-        ) : (
-          <div className="w-full rounded-xl border border-slate-800 bg-[#08121a] px-3 py-2 text-xs font-mono text-slate-400 text-center">
-            Haritada bir noktaya dokun → Monad&apos;a anlık {mode === 'ping' ? 'SOS Ping' : 'Jammer'} at
-          </div>
-        )}
-      </div>
-
-      {/* Interactive Circular Touch Radar Area over Erciyes Dağı */}
-      <div className="relative w-full aspect-square rounded-full border-2 border-[#00ff9d]/40 bg-[#050a0e] overflow-hidden shadow-[0_0_35px_rgba(0,255,157,0.12)] ring-4 ring-[#836ef9]/15">
-        <MountainMapLayer mapType="s" />
-        <div
-          onPointerDown={handleMapPointerDown}
-          className={`relative z-10 w-full h-full touch-none select-none ${
-            mapLocked || isSending ? 'cursor-not-allowed' : 'cursor-crosshair'
-          }`}
-        >
-          {/* SVG Tactical Grid */}
-          <svg
-            viewBox="0 0 1000 1000"
-            className="w-full h-full block pointer-events-none"
-          >
-            {[200, 400, 600, 800].map((v) => (
-              <g key={v}>
-                <line x1={v} y1="0" x2={v} y2="1000" stroke="rgba(0,255,157,0.1)" strokeWidth="2" />
-                <line x1="0" y1={v} x2="1000" y2={v} stroke="rgba(0,255,157,0.1)" strokeWidth="2" />
-              </g>
-            ))}
-            {[180, 340, 480].map((r) => (
-              <circle
-                key={r}
-                cx="500"
-                cy="500"
-                r={r}
-                fill="none"
-                stroke="rgba(0,255,157,0.16)"
-                strokeWidth="2"
-              />
-            ))}
-            <line x1="500" y1="0" x2="500" y2="1000" stroke="rgba(0,255,157,0.2)" strokeWidth="2" />
-            <line x1="0" y1="500" x2="1000" y2="500" stroke="rgba(0,255,157,0.2)" strokeWidth="2" />
-
-            {/* Player's last 5 pings colored by heat */}
-            {myPings.map((p, idx) => {
-              const isJam = p.type === 'jammer';
-              const color = isJam ? '#ff3b5c' : hintStyle(p.hint).dot;
-              const isLast = idx === myPings.length - 1;
-              return (
-                <g key={p.id}>
-                  {isJam && (
-                    <circle
-                      cx={p.x}
-                      cy={p.y}
-                      r="150"
-                      fill="rgba(255,59,92,0.08)"
-                      stroke="#ff3b5c"
-                      strokeWidth="3"
-                      strokeDasharray="12 10"
-                    />
-                  )}
+              {/* SVG Tactical Grid */}
+              <svg
+                viewBox="0 0 1000 1000"
+                className="w-full h-full block pointer-events-none"
+              >
+                {[200, 400, 600, 800].map((v) => (
+                  <g key={v}>
+                    <line x1={v} y1="0" x2={v} y2="1000" stroke="rgba(0,255,157,0.1)" strokeWidth="2" />
+                    <line x1="0" y1={v} x2="1000" y2={v} stroke="rgba(0,255,157,0.1)" strokeWidth="2" />
+                  </g>
+                ))}
+                {[180, 340, 480].map((r) => (
                   <circle
-                    cx={p.x}
-                    cy={p.y}
-                    r={isLast ? 26 : 16}
-                    fill={color}
-                    fillOpacity={isLast ? 0.25 : 0.14}
-                    stroke={color}
-                    strokeWidth={isLast ? 4 : 2.5}
+                    key={r}
+                    cx="500"
+                    cy="500"
+                    r={r}
+                    fill="none"
+                    stroke="rgba(0,255,157,0.16)"
+                    strokeWidth="2"
                   />
-                  <circle cx={p.x} cy={p.y} r={isLast ? 9 : 6} fill={color} />
-                </g>
-              );
-            })}
-          </svg>
+                ))}
+                <line x1="500" y1="0" x2="500" y2="1000" stroke="rgba(0,255,157,0.2)" strokeWidth="2" />
+                <line x1="0" y1="500" x2="1000" y2="500" stroke="rgba(0,255,157,0.2)" strokeWidth="2" />
 
-          {/* Animated tap feedback ring */}
-          {tapRipple && (
-            <span
-              key={tapRipple.id}
-              style={{
-                left: `${tapRipple.x / 10}%`,
-                top: `${tapRipple.y / 10}%`,
-              }}
-              className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-10 w-10 rounded-full border-2 animate-pulse-ring ${
-                mode === 'jammer' ? 'border-[#ff3b5c]' : 'border-[#00ff9d]'
-              }`}
-            />
-          )}
+                {/* Player's last 5 pings colored by heat */}
+                {myPings.map((p, idx) => {
+                  const isJam = p.type === 'jammer';
+                  const color = isJam ? '#ff3b5c' : hintStyle(p.hint).dot;
+                  const isLast = idx === myPings.length - 1;
+                  return (
+                    <g key={p.id}>
+                      {isJam && (
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r="150"
+                          fill="rgba(255,59,92,0.08)"
+                          stroke="#ff3b5c"
+                          strokeWidth="3"
+                          strokeDasharray="12 10"
+                        />
+                      )}
+                      <circle
+                        cx={p.x}
+                        cy={p.y}
+                        r={isLast ? 26 : 16}
+                        fill={color}
+                        fillOpacity={isLast ? 0.25 : 0.14}
+                        stroke={color}
+                        strokeWidth={isLast ? 4 : 2.5}
+                      />
+                      <circle cx={p.x} cy={p.y} r={isLast ? 9 : 6} fill={color} />
+                    </g>
+                  );
+                })}
+              </svg>
 
-          {/* Sending Overlay (Anti double-tap / nonce collision guard) */}
-          {isSending && (
-            <div className="absolute inset-0 bg-[#050a0e]/65 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2">
-              <Loader2 className="h-8 w-8 text-[#00ff9d] animate-spin" />
-              <div className="text-xs font-mono font-bold text-[#00ff9d]">
-                Monad&apos;a yazılıyor...
-              </div>
-              <div className="text-[10px] font-mono text-slate-400">
-                Burner Wallet sessizce imzalıyor
-              </div>
-            </div>
-          )}
+              {/* Animated tap feedback ring */}
+              {tapRipple && (
+                <span
+                  key={tapRipple.id}
+                  style={{
+                    left: `${tapRipple.x / 10}%`,
+                    top: `${tapRipple.y / 10}%`,
+                  }}
+                  className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-10 w-10 rounded-full border-2 animate-pulse-ring ${
+                    mode === 'jammer' ? 'border-[#ff3b5c]' : 'border-[#00ff9d]'
+                  }`}
+                />
+              )}
 
-          {/* Winner Lock Overlay (protects lastPing slot for on-chain dx^2+dy^2 <= 1600) */}
-          {wonLock && roundState.roundActive && (
-            <div className="absolute inset-0 bg-[#041912]/88 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center gap-2">
-              <Lock className="h-8 w-8 text-[#00ff9d]" />
-              <div className="text-sm font-mono font-bold text-[#00ff9d]">
-                HEDEF KİLİTLENDİ — ÖDÜL ZİNCİRDE DOĞRULANIYOR!
-              </div>
-              <p className="text-xs text-slate-300">
-                On-chain mesafe kanıtı (dx²+dy² ≤ 1600) onaylanırken harita kilitlendi.
-              </p>
-            </div>
-          )}
+              {/* Sending Overlay */}
+              {isSending && (
+                <div className="absolute inset-0 bg-[#07090d]/70 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2">
+                  <Loader2 className="h-8 w-8 text-emerald-400 animate-spin" />
+                  <div className="text-xs font-mono font-bold text-emerald-400">
+                    Monad&apos;a yazılıyor...
+                  </div>
+                  <div className="text-[10px] font-mono text-zinc-400">
+                    Burner Wallet sessizce imzalıyor
+                  </div>
+                </div>
+              )}
 
-          {/* Round Ended / Waiting Overlay */}
-          {!roundState.roundActive && (
-            <div className="absolute inset-0 bg-[#050a0e]/88 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center gap-2.5">
-              {playResult ? (
-                <>
-                  <Trophy className="h-9 w-9 text-[#00ff9d]" />
-                  <div className="text-sm font-mono font-bold text-[#00ff9d]">
-                    TUR #{roundState.roundId} TAMAMLANDI!
+              {/* Winner Lock Overlay */}
+              {wonLock && roundState.roundActive && (
+                <div className="absolute inset-0 bg-[#041912]/88 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center gap-2">
+                  <Lock className="h-8 w-8 text-emerald-400" />
+                  <div className="text-sm font-mono font-bold text-emerald-400">
+                    HEDEF KİLİTLENDİ — ÖDÜL ZİNCİRDE DOĞRULANIYOR!
                   </div>
-                  <div className="text-xs text-slate-200">
-                    Kazanan: <span className="font-bold text-white">{playResult.winnerNickname}</span>
-                    {playResult.mvpNickname && (
-                      <>
-                        {' · '}MVP:{' '}
-                        <span className="font-bold text-[#c4b5fd]">
-                          {playResult.mvpNickname}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  {playResult.finishTxHash && (
-                    <a
-                      href={txExplorerUrl(playResult.finishTxHash)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#00ff9d]/40 bg-[#00ff9d]/10 px-3 py-1 text-[11px] font-mono text-[#00ff9d]"
-                    >
-                      Explorer Doğrulama
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                  <div className="text-[11px] font-mono text-slate-400 mt-1">
-                    Yeni tur başladığında harita otomatik açılacak...
-                  </div>
-                </>
-              ) : (
-                <>
-                  <ShieldAlert className="h-8 w-8 text-amber-400" />
-                  <div className="text-sm font-mono font-bold text-amber-300">
-                    YENİ TUR BEKLENİYOR
-                  </div>
-                  <p className="text-xs text-slate-400">
-                    Sahne ekranından yeni tur başlatıldığında otomatik devam edeceksin.
+                  <p className="text-xs text-zinc-300">
+                    On-chain mesafe kanıtı onaylanırken harita kilitlendi.
                   </p>
-                </>
+                </div>
+              )}
+
+              {/* Round Ended / Waiting Overlay */}
+              {!roundState.roundActive && (
+                <div className="absolute inset-0 bg-[#07090d]/88 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center gap-2.5">
+                  {playResult ? (
+                    <>
+                      <Trophy className="h-9 w-9 text-emerald-400" />
+                      <div className="text-sm font-mono font-bold text-emerald-400">
+                        TUR #{roundState.roundId} TAMAMLANDI!
+                      </div>
+                      <div className="text-xs text-zinc-200">
+                        Kazanan:{' '}
+                        <span className="font-bold text-white">{playResult.winnerNickname}</span>
+                        {playResult.mvpNickname && (
+                          <>
+                            {' · '}MVP:{' '}
+                            <span className="font-bold text-zinc-200">
+                              {playResult.mvpNickname}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      {playResult.finishTxHash && (
+                        <a
+                          href={txExplorerUrl(playResult.finishTxHash)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-[11px] font-mono text-emerald-400"
+                        >
+                          Explorer Doğrulama
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                      <div className="text-[11px] font-mono text-zinc-400 mt-1">
+                        Yeni tur başladığında harita otomatik açılacak...
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldAlert className="h-8 w-8 text-amber-400" />
+                      <div className="text-sm font-mono font-bold text-amber-300">
+                        YENİ TUR BEKLENİYOR
+                      </div>
+                      <p className="text-xs text-zinc-400">
+                        Sahne ekranından yeni tur başlatıldığında otomatik devam edeceksin.
+                      </p>
+                    </>
+                  )}
+                </div>
               )}
             </div>
-          )}
+          </div>
+
+          {/* Mode Buttons (Ping / Jammer) */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setMode('ping')}
+              disabled={isSending}
+              className={`border px-3 py-2.5 text-left transition cursor-pointer ${
+                mode === 'ping'
+                  ? 'border-emerald-400 bg-emerald-500/10'
+                  : 'border-zinc-800 bg-[#090b0f] opacity-75 hover:opacity-100'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                <Crosshair className="h-3.5 w-3.5 text-emerald-400" />
+                SOS Ping
+              </div>
+              <div className="text-[10px] font-mono text-emerald-400 mt-0.5">
+                Ücretsiz · Bilgi Kazancı
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => canUseJammer && setMode('jammer')}
+              disabled={isSending || !canUseJammer}
+              className={`border px-3 py-2.5 text-left transition ${
+                !canUseJammer
+                  ? 'border-zinc-800 bg-[#090b0f] opacity-40 cursor-not-allowed'
+                  : mode === 'jammer'
+                  ? 'border-rose-500 bg-rose-500/10 cursor-pointer'
+                  : 'border-zinc-800 bg-[#090b0f] opacity-75 hover:opacity-100 cursor-pointer'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                <Zap className="h-3.5 w-3.5 text-rose-400" />
+                Jammer At
+              </div>
+              <div className="text-[10px] font-mono text-rose-300 mt-0.5">
+                {canUseJammer ? '0.005 MON · 20sn Parazit' : 'Yetersiz (< 0.006 MON)'}
+              </div>
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between px-1 text-[10px] font-mono text-zinc-500">
+            <span>Son 5 ping haritada tutulur</span>
+            <span>0.3s Blok · Monad Testnet</span>
+          </div>
         </div>
-      </div>
 
-      {/* Compact Mode Buttons (Ping / Jammer) */}
-      <div className="grid grid-cols-2 gap-2 mt-auto">
-        <button
-          type="button"
-          onClick={() => setMode('ping')}
-          disabled={isSending}
-          className={`rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
-            mode === 'ping'
-              ? 'border-[#00ff9d] bg-[#00ff9d]/15 shadow-[0_0_16px_rgba(0,255,157,0.18)]'
-              : 'border-slate-800 bg-[#08121a] opacity-75 hover:opacity-100'
-          }`}
-        >
-          <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-            <Crosshair className="h-3.5 w-3.5 text-[#00ff9d]" />
-            SOS Ping
+        {/* RIGHT: Desktop Informative Operator Briefing & Live Log Panel */}
+        <aside className="border border-zinc-800 bg-[#090b0f] divide-y divide-zinc-800/80 text-xs">
+          {/* 1. Mission & How to Play */}
+          <div className="p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-emerald-400 font-semibold">
+                OPERATÖR REHBERİ · NASIL OYNANIR?
+              </span>
+              <a
+                href="/stage"
+                className="text-[10px] font-mono text-zinc-400 hover:text-zinc-100 underline decoration-zinc-700"
+              >
+                Sahne Radarı →
+              </a>
+            </div>
+            <div className="space-y-2 text-[11px] text-zinc-300 leading-relaxed">
+              <div className="border-l-2 border-emerald-500/60 pl-2.5">
+                <strong className="text-zinc-100">01 · SOS Ping (Ücretsiz):</strong> Haritada
+                dokunduğun nokta doğrudan Monad blokzincirine yazılır; gelen sıcaklık ve{' '}
+                <span className="font-mono text-emerald-400">dBm</span> ipucuyla gizli vericiyi
+                üçgenle.
+              </div>
+              <div className="border-l-2 border-rose-500/60 pl-2.5">
+                <strong className="text-zinc-100">02 · Jammer (0.005 MON):</strong> Rakiplerin
+                sinyal ölçümünü 20 sn bozan parazit bölgesi oluşturur; ödenen ücret ödül havuzunu
+                büyütür.
+              </div>
+              <div className="border-l-2 border-sky-500/60 pl-2.5">
+                <strong className="text-zinc-100">03 · Anlık Ödül Dağıtımı:</strong> Hedefe 40
+                birim içine ilk giren <span className="text-emerald-400 font-mono">%60</span>,
+                belirsizliği en çok daraltan <span className="text-zinc-100 font-mono">%20 MVP</span>,
+                kalan <span className="text-sky-400 font-mono">%20 Afet Fonu</span>&apos;na otomatik
+                aktarılır.
+              </div>
+            </div>
           </div>
-          <div className="text-[10px] font-mono text-[#00ff9d] mt-0.5">
-            Ücretsiz · Bilgi Kazancı
-          </div>
-        </button>
 
-        <button
-          type="button"
-          onClick={() => canUseJammer && setMode('jammer')}
-          disabled={isSending || !canUseJammer}
-          className={`rounded-xl border px-3 py-2.5 text-left transition ${
-            !canUseJammer
-              ? 'border-slate-800 bg-[#08121a] opacity-40 cursor-not-allowed'
-              : mode === 'jammer'
-              ? 'border-[#ff3b5c] bg-[#ff3b5c]/15 shadow-[0_0_16px_rgba(255,59,92,0.2)] cursor-pointer'
-              : 'border-slate-800 bg-[#08121a] opacity-75 hover:opacity-100 cursor-pointer'
-          }`}
-        >
-          <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-            <Zap className="h-3.5 w-3.5 text-[#ff3b5c]" />
-            Jammer At
+          {/* 2. Signal Temperature Legend */}
+          <div className="p-4">
+            <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-500 mb-2">
+              SİNYAL SICAKLIK GÖSTERGESİ
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono">
+              <div className="flex items-center gap-2 bg-[#0d1016] border border-zinc-800 px-2.5 py-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#ff3b5c] shrink-0" />
+                <div>
+                  <div className="text-zinc-100 font-semibold">ÇOK SICAK</div>
+                  <div className="text-[9px] text-zinc-500">Hedefe çok yakın</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 bg-[#0d1016] border border-zinc-800 px-2.5 py-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#f59e0b] shrink-0" />
+                <div>
+                  <div className="text-zinc-100 font-semibold">SICAK</div>
+                  <div className="text-[9px] text-zinc-500">Yaklaşıyorsun</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 bg-[#0d1016] border border-zinc-800 px-2.5 py-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#38bdf8] shrink-0" />
+                <div>
+                  <div className="text-zinc-100 font-semibold">ILIK</div>
+                  <div className="text-[9px] text-zinc-500">Orta mesafe</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 bg-[#0d1016] border border-zinc-800 px-2.5 py-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#64748b] shrink-0" />
+                <div>
+                  <div className="text-zinc-100 font-semibold">SOĞUK</div>
+                  <div className="text-[9px] text-zinc-500">Farklı bölge dene</div>
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="text-[10px] font-mono text-rose-300 mt-0.5">
-            {canUseJammer ? '0.005 MON · 20sn Parazit' : 'Yetersiz (< 0.006 MON)'}
-          </div>
-        </button>
-      </div>
 
-      {/* Tiny Legend Footer */}
-      <div className="flex items-center justify-between px-1 text-[10px] font-mono text-slate-500">
-        <span>Son 5 ping haritada tutulur</span>
-        <span>0.3s Blok · Monad Testnet</span>
+          {/* 3. Player's Own Last 5 Pings Log */}
+          <div className="p-4">
+            <div className="flex items-center justify-between text-[10px] font-mono mb-2">
+              <span className="uppercase tracking-[0.14em] text-zinc-500">
+                SON HAMLELERİN (MAX 5)
+              </span>
+              <span className="text-zinc-500 tabular-nums">{myPings.length}/5</span>
+            </div>
+            {myPings.length === 0 ? (
+              <div className="border border-zinc-800/80 bg-[#07090d] py-3 text-center text-[10px] font-mono text-zinc-600">
+                Henüz ping atmadın — sol taraftaki radara dokun.
+              </div>
+            ) : (
+              <div className="border border-zinc-800/80 bg-[#07090d] divide-y divide-zinc-900 text-[10px] font-mono tabular-nums">
+                {[...myPings].reverse().map((p) => (
+                  <a
+                    key={p.id}
+                    href={txExplorerUrl(p.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center justify-between px-2.5 py-1.5 hover:bg-zinc-900/80 transition"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{
+                          backgroundColor:
+                            p.type === 'jammer' ? '#ff3b5c' : hintStyle(p.hint).dot,
+                        }}
+                      />
+                      <span className="text-zinc-200">
+                        ({p.x}, {p.y})
+                      </span>
+                      <span className="text-zinc-500">{p.hint}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {p.rssiDbm != null && (
+                        <span className="text-emerald-400">{p.rssiDbm.toFixed(1)} dBm</span>
+                      )}
+                      {p.latencyMs != null && (
+                        <span className="text-zinc-500">{p.latencyMs}ms</span>
+                      )}
+                    </div>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 4. Burner Wallet & Network Footer */}
+          <div className="p-3.5 bg-[#07090d] text-[10px] font-mono text-zinc-500 space-y-1">
+            <div className="flex items-center justify-between">
+              <span>CÜZDAN (BURNER)</span>
+              <span className="text-zinc-300">{shortHex(walletAddress, 8, 6)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>AĞ &amp; ONAY</span>
+              <span className="text-emerald-400">Monad Testnet (10143) · Pop-upsız İmza</span>
+            </div>
+          </div>
+        </aside>
       </div>
     </div>
   );

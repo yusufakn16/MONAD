@@ -29,7 +29,7 @@ import {
   adminStartRound,
   subscribeStageWS,
 } from '../lib/api.js';
-import { fundPrizePoolTx } from '../lib/wallet.js';
+import { fetchMonBalance, fundPrizePoolTx } from '../lib/wallet.js';
 import {
   playJammerAlert,
   playPingSonar,
@@ -82,6 +82,7 @@ export default function StagePage() {
   const [toast, setToast] = useState(null);
   const [hideVictoryCard, setHideVictoryCard] = useState(false);
   const [sessionReliefTotal, setSessionReliefTotal] = useState(0);
+  const [playerBalances, setPlayerBalances] = useState({});
   const recordedReliefHashesRef = React.useRef(new Set());
   const lastSoundTxRef = React.useRef(null);
   const lastSoundWinRef = React.useRef(null);
@@ -264,6 +265,46 @@ export default function StagePage() {
   const leaderboard = stageData?.leaderboard || [];
   const activeJammersCount = stageData?.jammers?.length || 0;
 
+  // Fetch real on-chain MON wallet balance for every player listed in leaderboard
+  const leaderboardAddrsKey = leaderboard
+    .map((p) => (p.address || '').toLowerCase())
+    .filter(Boolean)
+    .join(',');
+
+  useEffect(() => {
+    const addrs = leaderboard
+      .map((p) => p.address)
+      .filter((a) => typeof a === 'string' && /^0x[0-9a-fA-F]{40}$/.test(a));
+    if (!addrs.length) return;
+
+    let cancelled = false;
+    const loadBalances = async () => {
+      const entries = await Promise.all(
+        addrs.map(async (addr) => {
+          try {
+            const bal = await fetchMonBalance(addr);
+            return [addr.toLowerCase(), bal];
+          } catch {
+            return [addr.toLowerCase(), null];
+          }
+        })
+      );
+      if (cancelled) return;
+      setPlayerBalances((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of entries) {
+          if (v != null) next[k] = v;
+        }
+        return next;
+      });
+    };
+
+    loadBalances();
+    return () => {
+      cancelled = true;
+    };
+  }, [leaderboardAddrsKey, txFeed.length, result?.finishTxHash]);
+
   // Group txFeed by blockNumber to highlight Monad's same-block parallel execution proof
   const parallelBlockStat = useMemo(() => {
     const counts = new Map();
@@ -310,43 +351,43 @@ export default function StagePage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-          <span className="hidden xl:inline-block px-2 py-1 bg-[#0c0f14] border border-zinc-800 text-zinc-300 tabular-nums">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+          <span className="hidden xl:inline-block px-2.5 py-1.5 bg-[#0c0f14] border border-zinc-800 text-zinc-300 tabular-nums">
             {clockText} TRT
           </span>
-          <span className="px-2 py-1 bg-[#0c0f14] border border-zinc-800 text-zinc-400 tabular-nums">
+          <span className="px-2.5 py-1.5 bg-[#0c0f14] border border-zinc-800 text-zinc-400 tabular-nums">
             0.3s BLK · 0.6s FIN · ID {CONFIG.CHAIN_ID}
           </span>
           <button
             type="button"
             onClick={() => setShowEconomics(true)}
             title="B2B Ekonomi & Sürdürülebilirlik Modeli (E)"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#0c0f14] hover:bg-zinc-900 border border-zinc-700/80 text-zinc-200 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#0c0f14] hover:bg-zinc-900 border border-zinc-600/90 text-zinc-100 font-semibold transition cursor-pointer"
           >
-            <TrendingUp className="h-3 w-3 text-emerald-400" />
+            <TrendingUp className="h-4 w-4 text-emerald-400" />
             B2B Model
           </button>
           <button
             type="button"
             onClick={() => setSoundOn((v) => !v)}
             title={soundOn ? 'Sonar Sesini Kapat (M)' : 'Sonar Sesini Aç (M)'}
-            className={`inline-flex items-center justify-center px-2 py-1 bg-[#0c0f14] border transition cursor-pointer ${
+            className={`inline-flex items-center justify-center px-3 py-1.5 bg-[#0c0f14] border transition cursor-pointer ${
               soundOn
-                ? 'border-zinc-700 text-zinc-200 hover:bg-zinc-900'
+                ? 'border-zinc-600 text-zinc-100 hover:bg-zinc-900'
                 : 'border-zinc-800 text-zinc-600 hover:text-zinc-400'
             }`}
           >
-            {soundOn ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+            {soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
           </button>
           <span
-            className={`inline-flex items-center gap-1.5 px-2 py-1 border bg-[#0c0f14] ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 border bg-[#0c0f14] font-semibold ${
               wsStatus === 'connected'
-                ? 'border-zinc-800 text-emerald-400'
+                ? 'border-emerald-500/40 text-emerald-400'
                 : 'border-amber-500/40 text-amber-400'
             }`}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
+              className={`h-2 w-2 rounded-full ${
                 wsStatus === 'connected' ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'
               }`}
             />
@@ -356,9 +397,9 @@ export default function StagePage() {
             href="/play"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 px-2.5 py-1 bg-zinc-100 hover:bg-white text-zinc-950 font-semibold transition"
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-zinc-100 hover:bg-white text-zinc-950 font-bold tracking-wide transition"
           >
-            <Smartphone className="h-3 w-3" />
+            <Smartphone className="h-4 w-4" />
             /play
           </a>
         </div>
@@ -668,13 +709,13 @@ export default function StagePage() {
             </div>
           </div>
 
-          {/* SECTION 4: INFORMATION GAIN TABLE (MVP %20) */}
+          {/* SECTION 4: INFORMATION GAIN & LIVE ON-CHAIN WALLET BALANCES */}
           <div className="p-3.5">
             <div className="flex items-center justify-between mb-2">
               <span className="text-[9px] font-mono uppercase tracking-[0.14em] text-zinc-500">
-                BİLGİ KAZANCI SIRALAMASI (MVP %20)
+                OPERATÖRLER &amp; CÜZDAN BAKİYELERİ (MVP %20)
               </span>
-              <span className="text-[9px] font-mono text-zinc-600">Δσ GAIN</span>
+              <span className="text-[9px] font-mono text-zinc-600">MON · GAIN</span>
             </div>
 
             {leaderboard.length === 0 ? (
@@ -682,31 +723,55 @@ export default function StagePage() {
                 İLK SENSÖR VERİSİ BEKLENİYOR
               </div>
             ) : (
-              <div className="border border-zinc-800/80 bg-[#07090d] divide-y divide-zinc-900 text-[10px] font-mono tabular-nums">
-                {leaderboard.slice(0, 5).map((p, i) => (
-                  <div
-                    key={`${p.address || p.nickname}-${i}`}
-                    className={`flex items-center justify-between px-2 py-1.5 ${
-                      i === 0 ? 'bg-zinc-900/70' : ''
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-zinc-500 w-4">0{i + 1}</span>
-                      <span className="text-zinc-100 truncate">{p.nickname}</span>
-                      {i === 0 && (
-                        <span className="text-[8px] uppercase tracking-wider px-1 border border-emerald-500/40 text-emerald-400">
-                          MVP
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <span className="text-zinc-500">{p.pings} TX</span>
-                      <span className="text-emerald-400 font-semibold w-11 text-right">
-                        +{Number(p.infoGain || 0).toFixed(1)}
-                      </span>
-                    </div>
+              <div className="border border-zinc-800/80 bg-[#07090d] divide-y divide-zinc-900 text-[10px] font-mono tabular-nums max-h-40 overflow-y-auto">
+                <div className="flex items-center justify-between px-2 py-1 text-[8px] text-zinc-500 uppercase bg-[#0b0e13]">
+                  <span>OPERATÖR</span>
+                  <div className="flex items-center gap-3">
+                    <span>CÜZDAN</span>
+                    <span className="w-10 text-right">GAIN</span>
                   </div>
-                ))}
+                </div>
+                {leaderboard.slice(0, 8).map((p, i) => {
+                  const bal = p.address ? playerBalances[p.address.toLowerCase()] : null;
+                  return (
+                    <div
+                      key={`${p.address || p.nickname}-${i}`}
+                      className={`flex items-center justify-between px-2 py-1.5 gap-2 ${
+                        i === 0 ? 'bg-zinc-900/70' : ''
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-zinc-500 w-4 shrink-0">0{i + 1}</span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1">
+                            <span className="text-zinc-100 truncate">{p.nickname}</span>
+                            {i === 0 && (
+                              <span className="text-[8px] uppercase tracking-wider px-1 border border-emerald-500/40 text-emerald-400 shrink-0">
+                                MVP
+                              </span>
+                            )}
+                          </div>
+                          {p.address && (
+                            <div className="text-[8px] text-zinc-500">
+                              {shortHex(p.address, 6, 4)} · {p.pings} TX
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span
+                          className="text-sky-300 font-medium"
+                          title="Monad Testnet canlı on-chain cüzdan bakiyesi"
+                        >
+                          {bal != null ? `${bal.toFixed(4)} MON` : '—'}
+                        </span>
+                        <span className="text-emerald-400 font-semibold w-10 text-right">
+                          +{Number(p.infoGain || 0).toFixed(1)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
