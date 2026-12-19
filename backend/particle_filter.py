@@ -64,26 +64,35 @@ class ParticleFilter:
 
         self.reset()
 
+    def _sample_disk_particles(self, count: int, max_radius: float = 475.0) -> np.ndarray:
+        """Dairesel Erciyes radar kapsamı icinde (merkez 500,500) homojen dagilim."""
+        radii = max_radius * np.sqrt(np.random.uniform(0.0, 1.0, size=count))
+        angles = np.random.uniform(0.0, 2.0 * math.pi, size=count)
+        xs = 500.0 + radii * np.cos(angles)
+        ys = 500.0 + radii * np.sin(angles)
+        return np.clip(np.vstack([xs, ys]), self.MAP_MIN, self.MAP_MAX)
+
     def reset(
         self,
         target_x: Optional[int] = None,
         target_y: Optional[int] = None,
     ) -> Tuple[int, int, bytes]:
-        self.target_x = (
-            int(target_x) if target_x is not None else int(np.random.randint(150, 851))
-        )
-        self.target_y = (
-            int(target_y) if target_y is not None else int(np.random.randint(150, 851))
-        )
+        if target_x is not None and target_y is not None:
+            self.target_x = int(target_x)
+            self.target_y = int(target_y)
+        else:
+            # Hedef her zaman dairesel Erciyes radarinin icinde kalir (yaricap 80..360)
+            r = float(np.random.uniform(80.0, 360.0))
+            ang = float(np.random.uniform(0.0, 2.0 * math.pi))
+            self.target_x = int(round(500.0 + r * math.cos(ang)))
+            self.target_y = int(round(500.0 + r * math.sin(ang)))
         self.salt = os.urandom(32)
 
         # Her turda hafif farkli verici gucu ve kanal yol kaybi (kalibrasyonsuz RBPF testi)
         self.p0_true = float(np.random.uniform(-43.0, -37.0))
         self.n_true = float(np.random.uniform(2.5, 3.1))
 
-        self.particles = np.random.uniform(
-            self.MAP_MIN, self.MAP_MAX, size=(2, self.num_particles)
-        )
+        self.particles = self._sample_disk_particles(self.num_particles)
         self.logw = np.full(self.num_particles, -math.log(self.num_particles), dtype=np.float64)
         self.w = np.full(self.num_particles, 1.0 / self.num_particles, dtype=np.float64)
         self._reset_kf_bank()
@@ -276,7 +285,7 @@ class ParticleFilter:
                 + (1.0 - a_lw) * xhat[:, None]
                 + h_lw * (chol @ np.random.normal(0.0, 1.0, size=(2, n_resamp)))
             )
-            injected = np.random.uniform(self.MAP_MIN, self.MAP_MAX, size=(2, n_inject))
+            injected = self._sample_disk_particles(n_inject)
             self.particles = np.clip(
                 np.hstack([resampled, injected]),
                 self.MAP_MIN,

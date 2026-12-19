@@ -191,6 +191,7 @@ class GameEngine:
         tx_hash: str,
         latency_ms: int,
         block_number: int = 0,
+        tx_type: str = "PING",
     ) -> Dict[str, Any]:
         async with self.round_lock:
             if not self.round_active or self.round_finishing:
@@ -226,7 +227,7 @@ class GameEngine:
             self.tx_feed.insert(
                 0,
                 {
-                    "type": "PING",
+                    "type": tx_type,
                     "nickname": nickname,
                     "txHash": tx_hash,
                     "latencyMs": latency_ms,
@@ -258,6 +259,7 @@ class GameEngine:
                     self.round_active = False
                     self.round_finishing = False
                     self.prize_pool_mon = "0.0000"
+                    dist_sq = (x - self.pf.target_x) ** 2 + (y - self.pf.target_y) ** 2
                     self.result = {
                         "winnerNickname": nickname,
                         "winnerAddress": player,
@@ -265,6 +267,7 @@ class GameEngine:
                         "mvpAddress": actual_mvp_addr,
                         "targetX": self.pf.target_x,
                         "targetY": self.pf.target_y,
+                        "distanceSq": dist_sq,
                         "finishTxHash": finish_res["finishTxHash"],
                         "winnerPrizeMon": finish_res["winnerPrizeMon"],
                         "mvpPrizeMon": finish_res["mvpPrizeMon"],
@@ -289,6 +292,7 @@ class GameEngine:
             "hint": pf_res["hint"],
             "infoGain": pf_res["infoGain"],
             "neff": pf_res["neff"],
+            "jammed": bool(pf_res["inJammer"]),
             "won": won,
         }
 
@@ -512,11 +516,20 @@ async def admin_run_swarm(req: RunSwarmRequest) -> Dict[str, Any]:
     coords = []
     for i in range(count):
         if req.guided and len(engine.pings) >= 2:
-            px = int(max(50, min(950, cx + random.randint(-spread, spread))))
-            py = int(max(50, min(950, cy + random.randint(-spread, spread))))
+            px = int(max(80, min(920, cx + random.randint(-spread, spread))))
+            py = int(max(80, min(920, cy + random.randint(-spread, spread))))
         else:
-            px = random.randint(100, 900)
-            py = random.randint(100, 900)
+            r = random.uniform(60.0, 420.0)
+            ang = random.uniform(0.0, 2.0 * math.pi)
+            px = int(round(500.0 + r * math.cos(ang)))
+            py = int(round(500.0 + r * math.sin(ang)))
+        # Dairesel Erciyes radar siniri icinde tut (yaricap <= 440)
+        dx_c, dy_c = px - 500.0, py - 500.0
+        dist_c = math.hypot(dx_c, dy_c)
+        if dist_c > 440.0:
+            scale = 440.0 / dist_c
+            px = int(round(500.0 + dx_c * scale))
+            py = int(round(500.0 + dy_c * scale))
         coords.append((i, px, py))
 
     # Tum 12 cuzdan AYNI ANDA Monad Testnet'e paralel TX atar (Zero State Contention!)
@@ -544,6 +557,7 @@ async def admin_run_swarm(req: RunSwarmRequest) -> Dict[str, Any]:
                 tx_hash=item["txHash"],
                 latency_ms=item["latencyMs"],
                 block_number=item["blockNumber"],
+                tx_type="SWARM",
             )
             sent_items.append(
                 {
@@ -561,10 +575,15 @@ async def admin_run_swarm(req: RunSwarmRequest) -> Dict[str, Any]:
         except HTTPException:
             break
 
+    unique_blocks = sorted(b for b in blocks_seen if b > 0)
     return {
         "ok": True,
         "sent": len(sent_items),
-        "uniqueBlocks": sorted(b for b in blocks_seen if b > 0),
+        "wallets": len(sent_items),
+        "txCount": len(sent_items),
+        "txHashes": [t["txHash"] for t in sent_items],
+        "blockNumber": unique_blocks[0] if unique_blocks else None,
+        "uniqueBlocks": unique_blocks,
         "won": won_triggered,
         "transactions": sent_items,
     }
