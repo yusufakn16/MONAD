@@ -24,7 +24,7 @@ export const CONFIG = {
   WS_STAGE_URL: `${wsBase}/ws/stage`,
   WS_PLAY_URL: `${wsBase}/ws/play`,
   CONTRACT_ADDRESS:
-    import.meta.env.VITE_CONTRACT_ADDRESS || '0x5f4c37c2936019a74186bcc699be3642aefbc210',
+    import.meta.env.VITE_CONTRACT_ADDRESS || '0x5F4c37C2936019A74186bcc699Be3642AeFBc210',
   RPC_URL: import.meta.env.VITE_RPC_URL || 'https://testnet-rpc.monad.xyz',
   EXPLORER_URL: trimSlash(
     import.meta.env.VITE_EXPLORER_URL || 'https://testnet.monadexplorer.com'

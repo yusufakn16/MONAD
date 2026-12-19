@@ -289,7 +289,9 @@ export default function PlayPage() {
         await refreshBalance(tx.address);
       }
     } catch (err) {
-      setErrorMsg(err?.shortMessage || err?.message || 'İşlem gönderilemedi.');
+      console.error('[PhantomRadar TX Error]', err);
+      const rawMsg = err?.shortMessage || err?.details || err?.message || 'İşlem gönderilemedi.';
+      setErrorMsg(rawMsg);
     } finally {
       setIsSending(false);
     }
