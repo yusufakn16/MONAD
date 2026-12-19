@@ -252,15 +252,18 @@ class MonadChainClient:
 
         assert self.contract is not None
 
-        # Eger sunucu restart olduysa ve zincirde acik tur kaldiysa once temizce iptal et
+        # Eger sunucu restart olduysa veya zincirde acik tur kaldiysa once temizce iptal et
+        # ve Monad <10 MON Reserve Balance kurali icin finality (1.0s) bekle
         chain_info = await self.get_chain_round_info()
         if chain_info["roundActive"]:
             await self.cancel_round()
+            await asyncio.sleep(1.0)
 
         value_wei = int(self.round_initial_pool_mon * Decimal(10**18))
         tx_hash, _ = await self._send_sponsor_tx(
             contract_fn=self.contract.functions.startRound(commit_hash),
             value_wei=value_wei,
+            allow_sync=False,
         )
         new_info = await self.get_chain_round_info()
         pool_mon = await self.get_prize_pool_mon()
@@ -277,7 +280,8 @@ class MonadChainClient:
 
         assert self.contract is not None
         tx_hash, _ = await self._send_sponsor_tx(
-            contract_fn=self.contract.functions.cancelRound()
+            contract_fn=self.contract.functions.cancelRound(),
+            allow_sync=False,
         )
         return {"ok": True, "txHash": tx_hash}
 
@@ -444,7 +448,7 @@ class MonadChainClient:
         single_ping_cost = 85_000 * live_gas_price
         min_needed_wei = single_ping_cost * 2  # en az 2 pinglik garanti
         target_fund_wei = max(
-            int(Decimal("0.06") * Decimal(10**18)),
+            int(Decimal("0.04") * Decimal(10**18)),
             single_ping_cost * 4,
         )
 

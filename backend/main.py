@@ -456,6 +456,19 @@ async def admin_start_round(req: AdminSecretRequest) -> Dict[str, Any]:
     try:
         started = await engine.chain.start_round(commit_bytes)
     except Exception as exc:
+        # startRound basarisiz olursa (orn. cancelRound gecip startRound dustuyse)
+        # zincirdeki gercek tur durumunu okuyup /stage ve /play ekranlarina yayinla!
+        try:
+            chain_info = await engine.chain.get_chain_round_info()
+            pool_mon = await engine.chain.get_prize_pool_mon()
+            async with engine.round_lock:
+                engine.round_id = chain_info["roundId"]
+                engine.round_active = chain_info["roundActive"]
+                engine.round_finishing = False
+                engine.prize_pool_mon = pool_mon
+            await engine.broadcast_all()
+        except Exception:
+            pass
         raise HTTPException(status_code=500, detail=f"startRound hatasi: {exc}") from exc
 
     async with engine.round_lock:
