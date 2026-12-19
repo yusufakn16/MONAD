@@ -1,0 +1,221 @@
+[
+  {
+    "type": "constructor",
+    "inputs": [
+      { "name": "_reliefFund", "type": "address", "internalType": "address" }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "JAMMER_FEE",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "uint256", "internalType": "uint256" }],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "admin",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "address", "internalType": "address" }],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "cancelRound",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "currentCommitHash",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "bytes32", "internalType": "bytes32" }],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "currentRoundId",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "uint32", "internalType": "uint32" }],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "deployJammer",
+    "inputs": [
+      { "name": "_x", "type": "uint16", "internalType": "uint16" },
+      { "name": "_y", "type": "uint16", "internalType": "uint16" }
+    ],
+    "outputs": [],
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
+    "name": "finishRound",
+    "inputs": [
+      { "name": "_winner", "type": "address", "internalType": "address" },
+      { "name": "_mvp", "type": "address", "internalType": "address" },
+      { "name": "_targetX", "type": "uint16", "internalType": "uint16" },
+      { "name": "_targetY", "type": "uint16", "internalType": "uint16" },
+      { "name": "_salt", "type": "bytes32", "internalType": "bytes32" }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "fundPrizePool",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
+    "name": "lastJammer",
+    "inputs": [{ "name": "", "type": "address", "internalType": "address" }],
+    "outputs": [
+      { "name": "x", "type": "uint16", "internalType": "uint16" },
+      { "name": "y", "type": "uint16", "internalType": "uint16" },
+      { "name": "roundId", "type": "uint32", "internalType": "uint32" },
+      { "name": "timestamp", "type": "uint64", "internalType": "uint64" }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "lastPing",
+    "inputs": [{ "name": "", "type": "address", "internalType": "address" }],
+    "outputs": [
+      { "name": "x", "type": "uint16", "internalType": "uint16" },
+      { "name": "y", "type": "uint16", "internalType": "uint16" },
+      { "name": "roundId", "type": "uint32", "internalType": "uint32" },
+      { "name": "totalPings", "type": "uint32", "internalType": "uint32" }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "prizePool",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "uint256", "internalType": "uint256" }],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "reliefFund",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "address", "internalType": "address" }],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "roundActive",
+    "inputs": [],
+    "outputs": [{ "name": "", "type": "bool", "internalType": "bool" }],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "sendPing",
+    "inputs": [
+      { "name": "_x", "type": "uint16", "internalType": "uint16" },
+      { "name": "_y", "type": "uint16", "internalType": "uint16" }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "startRound",
+    "inputs": [
+      { "name": "_commitHash", "type": "bytes32", "internalType": "bytes32" }
+    ],
+    "outputs": [],
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
+    "name": "transferAdmin",
+    "inputs": [
+      { "name": "_newAdmin", "type": "address", "internalType": "address" }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "event",
+    "name": "AdminTransferred",
+    "inputs": [
+      { "name": "oldAdmin", "type": "address", "indexed": true, "internalType": "address" },
+      { "name": "newAdmin", "type": "address", "indexed": true, "internalType": "address" }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "JammerDeployed",
+    "inputs": [
+      { "name": "roundId", "type": "uint32", "indexed": true, "internalType": "uint32" },
+      { "name": "player", "type": "address", "indexed": true, "internalType": "address" },
+      { "name": "x", "type": "uint16", "indexed": false, "internalType": "uint16" },
+      { "name": "y", "type": "uint16", "indexed": false, "internalType": "uint16" }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "PingSent",
+    "inputs": [
+      { "name": "roundId", "type": "uint32", "indexed": true, "internalType": "uint32" },
+      { "name": "player", "type": "address", "indexed": true, "internalType": "address" },
+      { "name": "x", "type": "uint16", "indexed": false, "internalType": "uint16" },
+      { "name": "y", "type": "uint16", "indexed": false, "internalType": "uint16" }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "PrizePoolFunded",
+    "inputs": [
+      { "name": "sponsor", "type": "address", "indexed": true, "internalType": "address" },
+      { "name": "amount", "type": "uint256", "indexed": false, "internalType": "uint256" },
+      { "name": "newPrizePool", "type": "uint256", "indexed": false, "internalType": "uint256" }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "RoundCancelled",
+    "inputs": [
+      { "name": "roundId", "type": "uint32", "indexed": true, "internalType": "uint32" }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "RoundFinished",
+    "inputs": [
+      { "name": "roundId", "type": "uint32", "indexed": true, "internalType": "uint32" },
+      { "name": "winner", "type": "address", "indexed": true, "internalType": "address" },
+      { "name": "mvp", "type": "address", "indexed": true, "internalType": "address" },
+      { "name": "targetX", "type": "uint16", "indexed": false, "internalType": "uint16" },
+      { "name": "targetY", "type": "uint16", "indexed": false, "internalType": "uint16" },
+      { "name": "winnerShare", "type": "uint256", "indexed": false, "internalType": "uint256" },
+      { "name": "mvpShare", "type": "uint256", "indexed": false, "internalType": "uint256" },
+      { "name": "reliefShare", "type": "uint256", "indexed": false, "internalType": "uint256" }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "RoundStarted",
+    "inputs": [
+      { "name": "roundId", "type": "uint32", "indexed": true, "internalType": "uint32" },
+      { "name": "commitHash", "type": "bytes32", "indexed": false, "internalType": "bytes32" },
+      { "name": "initialPool", "type": "uint256", "indexed": false, "internalType": "uint256" }
+    ],
+    "anonymous": false
+  }
+]
