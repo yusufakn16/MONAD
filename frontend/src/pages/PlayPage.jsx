@@ -25,6 +25,7 @@ import {
   getOrCreateBurnerAccount,
   sendPingTx,
 } from '../lib/wallet.js';
+import MountainMapLayer from '../components/MountainMapLayer.jsx';
 
 const NICK_STORAGE_KEY = 'phantom_radar_nickname';
 
@@ -441,11 +442,12 @@ export default function PlayPage() {
         )}
       </div>
 
-      {/* Interactive Touch Radar Area */}
-      <div className="relative w-full aspect-square rounded-2xl border border-[#00ff9d]/30 bg-[#050a0e] overflow-hidden shadow-[0_0_30px_rgba(0,255,157,0.08)]">
+      {/* Interactive Circular Touch Radar Area over Erciyes Dağı */}
+      <div className="relative w-full aspect-square rounded-full border-2 border-[#00ff9d]/40 bg-[#050a0e] overflow-hidden shadow-[0_0_35px_rgba(0,255,157,0.12)] ring-4 ring-[#836ef9]/15">
+        <MountainMapLayer mapType="s" />
         <div
           onPointerDown={handleMapPointerDown}
-          className={`relative w-full h-full touch-none select-none ${
+          className={`relative z-10 w-full h-full touch-none select-none ${
             mapLocked || isSending ? 'cursor-not-allowed' : 'cursor-crosshair'
           }`}
         >
@@ -598,23 +600,23 @@ export default function PlayPage() {
         </div>
       </div>
 
-      {/* Mode Buttons (Ping / Jammer) */}
-      <div className="grid grid-cols-2 gap-2.5 mt-auto">
+      {/* Compact Mode Buttons (Ping / Jammer) */}
+      <div className="grid grid-cols-2 gap-2 mt-auto">
         <button
           type="button"
           onClick={() => setMode('ping')}
           disabled={isSending}
-          className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+          className={`rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
             mode === 'ping'
-              ? 'border-[#00ff9d] bg-[#00ff9d]/15 shadow-[0_0_20px_rgba(0,255,157,0.18)]'
+              ? 'border-[#00ff9d] bg-[#00ff9d]/15 shadow-[0_0_16px_rgba(0,255,157,0.18)]'
               : 'border-slate-800 bg-[#08121a] opacity-75 hover:opacity-100'
           }`}
         >
           <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-            <Crosshair className="h-4 w-4 text-[#00ff9d]" />
+            <Crosshair className="h-3.5 w-3.5 text-[#00ff9d]" />
             SOS Ping
           </div>
-          <div className="text-[10px] font-mono text-[#00ff9d] mt-1">
+          <div className="text-[10px] font-mono text-[#00ff9d] mt-0.5">
             Ücretsiz · Bilgi Kazancı
           </div>
         </button>
@@ -623,19 +625,19 @@ export default function PlayPage() {
           type="button"
           onClick={() => canUseJammer && setMode('jammer')}
           disabled={isSending || !canUseJammer}
-          className={`rounded-2xl border p-3.5 text-left transition ${
+          className={`rounded-xl border px-3 py-2.5 text-left transition ${
             !canUseJammer
               ? 'border-slate-800 bg-[#08121a] opacity-40 cursor-not-allowed'
               : mode === 'jammer'
-              ? 'border-[#ff3b5c] bg-[#ff3b5c]/15 shadow-[0_0_20px_rgba(255,59,92,0.2)] cursor-pointer'
+              ? 'border-[#ff3b5c] bg-[#ff3b5c]/15 shadow-[0_0_16px_rgba(255,59,92,0.2)] cursor-pointer'
               : 'border-slate-800 bg-[#08121a] opacity-75 hover:opacity-100 cursor-pointer'
           }`}
         >
           <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-            <Zap className="h-4 w-4 text-[#ff3b5c]" />
+            <Zap className="h-3.5 w-3.5 text-[#ff3b5c]" />
             Jammer At
           </div>
-          <div className="text-[10px] font-mono text-rose-300 mt-1">
+          <div className="text-[10px] font-mono text-rose-300 mt-0.5">
             {canUseJammer ? '0.005 MON · 20sn Parazit' : 'Yetersiz (< 0.006 MON)'}
           </div>
         </button>
