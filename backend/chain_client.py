@@ -27,13 +27,17 @@ class MonadChainClient:
         self.contract_address_raw: str = os.getenv("CONTRACT_ADDRESS", "").strip()
         self.sponsor_pk: str = os.getenv("SPONSOR_PRIVATE_KEY", "").strip()
 
-        self.player_fund_mon: Decimal = Decimal(os.getenv("PLAYER_FUND_MON", "0.03"))
+        self.player_fund_mon: Decimal = max(
+            Decimal(os.getenv("PLAYER_FUND_MON", "0.08")), Decimal("0.08")
+        )
         self.round_initial_pool_mon: Decimal = Decimal(
             os.getenv("ROUND_INITIAL_POOL_MON", "0.1")
         )
         self.max_funded_wallets: int = int(os.getenv("MAX_FUNDED_WALLETS", "100"))
         self.swarm_wallet_count: int = int(os.getenv("SWARM_WALLET_COUNT", "12"))
-        self.swarm_fund_mon: Decimal = Decimal(os.getenv("SWARM_FUND_MON", "0.02"))
+        self.swarm_fund_mon: Decimal = max(
+            Decimal(os.getenv("SWARM_FUND_MON", "0.08")), Decimal("0.08")
+        )
 
         self.tx_lock = asyncio.Lock()
         self.local_nonce: Optional[int] = None
@@ -126,7 +130,7 @@ class MonadChainClient:
     def _get_gas_price_blocking(self) -> int:
         assert self.w3 is not None
         base_price = self.w3.eth.gas_price
-        return int(base_price * 1.15)
+        return int(base_price * 1.05)
 
     async def _send_sponsor_tx(
         self,
@@ -424,7 +428,13 @@ class MonadChainClient:
                 self.swarm_funded_set.add(acct.address)
             return len(self.swarm_accounts)
 
-        value_wei = int(self.swarm_fund_mon * Decimal(10**18))
+        # Dinamik fonlama: Monad gas_limit uzerinden pesin ucret kestigi icin
+        # canli gasPrice'a gore en az 4 ping'lik (+ taban 0.08 MON) bakiye garantile
+        live_gas_price = await asyncio.to_thread(self._get_gas_price_blocking)
+        min_for_4_pings = 85_000 * live_gas_price * 4
+        value_wei = max(int(self.swarm_fund_mon * Decimal(10**18)), min_for_4_pings)
+
+        funded_any = False
         for acct in self.swarm_accounts:
             if acct.address in self.swarm_funded_set:
                 continue
@@ -434,12 +444,17 @@ class MonadChainClient:
                         {"to": acct.address, "value": value_wei, "gas": 21_000}
                     )
                     self.swarm_funded_set.add(acct.address)
+                    funded_any = True
                     await asyncio.sleep(0.06)
                     break
                 except Exception:
                     if attempt == 1:
                         raise
                     await asyncio.sleep(0.4)
+
+        # Monad Asynchronous Execution: tum RPC replikalarinda bakiye kesinlessin (0.6s finality x 2)
+        if funded_any:
+            await asyncio.sleep(1.2)
         return len(self.swarm_accounts)
 
     async def send_swarm_batch(
@@ -500,7 +515,7 @@ class MonadChainClient:
                                     "from": acct.address,
                                     "chainId": self.chain_id,
                                     "nonce": nonce,
-                                    "gas": 120_000,
+                                    "gas": 85_000,
                                     "gasPrice": shared_gas_price,
                                 }
                             )
@@ -531,7 +546,8 @@ class MonadChainClient:
                         err_txt = str(exc).lower()
                         if "nonce" in err_txt or "underpriced" in err_txt:
                             self.swarm_nonces[acct.address] = None
-                        await asyncio.sleep(0.35 * (attempt + 1))
+                        delay = 0.85 if "insufficient" in err_txt else 0.35 * (attempt + 1)
+                        await asyncio.sleep(delay)
 
                 raise last_err or RuntimeError("Swarm ping basarisiz")
 
