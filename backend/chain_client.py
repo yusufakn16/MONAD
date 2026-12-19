@@ -464,52 +464,38 @@ class MonadChainClient:
 
         fund_errors: List[str] = []
         if to_fund:
-            # Sponsor'dan tum eksik cuzdanlara ardisik nonce ile hizli toplu fonlama
+            # Monad <10 MON Reserve Balance kurali: tek sponsor cuzdanindan her fonlama TX'inin
+            # receipt + finality (0.7s) kesinlesmesini bekleyip bir sonrakine gec (tek seferlik!)
             async with self.tx_lock:
                 def _fund_all_blocking() -> List[str]:
                     assert self.w3 is not None and self.sponsor_account is not None
                     errs: List[str] = []
-                    nonce = self.w3.eth.get_transaction_count(
-                        self.sponsor_account.address, "pending"
-                    )
-                    tx_hashes = []
                     for acct in to_fund:
-                        tx = {
-                            "from": self.sponsor_account.address,
-                            "to": acct.address,
-                            "value": target_fund_wei,
-                            "gas": 21_000,
-                            "gasPrice": live_gas_price,
-                            "nonce": nonce,
-                            "chainId": self.chain_id,
-                        }
-                        signed = self.sponsor_account.sign_transaction(tx)
                         try:
+                            nonce = self.w3.eth.get_transaction_count(
+                                self.sponsor_account.address, "pending"
+                            )
+                            tx = {
+                                "from": self.sponsor_account.address,
+                                "to": acct.address,
+                                "value": target_fund_wei,
+                                "gas": 21_000,
+                                "gasPrice": live_gas_price,
+                                "nonce": nonce,
+                                "chainId": self.chain_id,
+                            }
+                            signed = self.sponsor_account.sign_transaction(tx)
                             h = self.w3.eth.send_raw_transaction(signed.raw_transaction)
-                            tx_hashes.append(h)
-                            nonce += 1
-                            time.sleep(0.05)
+                            self.w3.eth.wait_for_transaction_receipt(
+                                h, timeout=20, poll_latency=0.2
+                            )
+                            self.local_nonce = nonce + 1
+                            # Monad 0.6s finality penceresi dolsun ki sonraki nonce dusmesin
+                            time.sleep(0.75)
                         except Exception as exc:
                             errs.append(f"{acct.address[:8]}: {exc}")
-                            # Nonce'u tazele
-                            try:
-                                nonce = self.w3.eth.get_transaction_count(
-                                    self.sponsor_account.address, "pending"
-                                )
-                            except Exception:
-                                pass
-                            time.sleep(0.25)
-
-                    self.local_nonce = nonce
-                    # Son gonderilen fonlama TX'inin kesinlesmesini bekle (Monad 0.6s finality)
-                    if tx_hashes:
-                        try:
-                            self.w3.eth.wait_for_transaction_receipt(
-                                tx_hashes[-1], timeout=20, poll_latency=0.25
-                            )
-                        except Exception as exc:
-                            errs.append(f"receipt_wait: {exc}")
-                        time.sleep(0.8)
+                            self.local_nonce = None
+                            time.sleep(0.8)
                     return errs
 
                 fund_errors = await asyncio.to_thread(_fund_all_blocking)
