@@ -4,18 +4,24 @@ import {
   Activity,
   Award,
   CheckCircle2,
+  Coins,
   ExternalLink,
   KeyRound,
   Play,
   Radio,
   ShieldCheck,
   Smartphone,
+  TrendingUp,
   Trophy,
+  Volume2,
+  VolumeX,
   X,
   XCircle,
   Zap,
 } from 'lucide-react';
 import RadarCanvas from '../components/RadarCanvas.jsx';
+import SignalSparkline from '../components/SignalSparkline.jsx';
+import { EconomicsModal, SponsorFundModal } from '../components/EconomicsModal.jsx';
 import { CONFIG, shortHex, txExplorerUrl } from '../config.js';
 import {
   adminCancelRound,
@@ -23,6 +29,14 @@ import {
   adminStartRound,
   subscribeStageWS,
 } from '../lib/api.js';
+import { fundPrizePoolTx } from '../lib/wallet.js';
+import {
+  playJammerAlert,
+  playPingSonar,
+  playSponsorChime,
+  playTargetLockChord,
+  setSoundEnabled,
+} from '../lib/sound.js';
 
 const ADMIN_SECRET_KEY = 'phantom_admin_secret';
 
@@ -57,10 +71,20 @@ function normalizeResult(data) {
 export default function StagePage() {
   const [stageData, setStageData] = useState(null);
   const [wsStatus, setWsStatus] = useState('connecting');
-  const [mapType, setMapType] = useState('s'); // 's' = Google Satellite, 'p' = Google Terrain
+  const [mapType, setMapType] = useState('s'); // 's' = Uydu, 'p' = Arazi, 'n' = Gece NVD
+  const [soundOn, setSoundOn] = useState(true);
+  const [clockText, setClockText] = useState(() =>
+    new Date().toLocaleTimeString('tr-TR', { hour12: false })
+  );
+  const [showEconomics, setShowEconomics] = useState(false);
+  const [showSponsorModal, setShowSponsorModal] = useState(false);
   const [busyAction, setBusyAction] = useState(null); // 'swarm' | 'start' | 'cancel' | null
   const [toast, setToast] = useState(null);
   const [hideVictoryCard, setHideVictoryCard] = useState(false);
+  const [sessionReliefTotal, setSessionReliefTotal] = useState(0);
+  const recordedReliefHashesRef = React.useRef(new Set());
+  const lastSoundTxRef = React.useRef(null);
+  const lastSoundWinRef = React.useRef(null);
 
   // Admin secret modal state (never hardcoded in bundle)
   const [pendingAction, setPendingAction] = useState(null);
@@ -81,12 +105,54 @@ export default function StagePage() {
     return unsub;
   }, []);
 
+  // Live C4ISR tactical clock
+  useEffect(() => {
+    const id = setInterval(() => {
+      setClockText(new Date().toLocaleTimeString('tr-TR', { hour12: false }));
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Sync Web Audio sound toggle
+  useEffect(() => {
+    setSoundEnabled(soundOn);
+  }, [soundOn]);
+
+  // Play crisp sonar/alert sound when new TX arrives
+  useEffect(() => {
+    const newest = stageData?.txFeed?.[0];
+    if (!newest?.txHash || newest.txHash === lastSoundTxRef.current) return;
+    if (lastSoundTxRef.current !== null) {
+      if (newest.type === 'JAMMER') {
+        playJammerAlert();
+      } else if (newest.type === 'SPONSOR') {
+        playSponsorChime();
+      } else {
+        const lastPing = stageData?.pings?.[stageData.pings.length - 1];
+        playPingSonar(lastPing?.rssi ?? 0.5);
+      }
+    }
+    lastSoundTxRef.current = newest.txHash;
+  }, [stageData?.txFeed, stageData?.pings]);
+
   const result = useMemo(() => normalizeResult(stageData), [stageData]);
 
-  // Re-show victory overlay whenever a new round finishes
+  // Re-show victory overlay, play lock chord & accumulate on-chain relief fund total
   useEffect(() => {
     if (result) {
       setHideVictoryCard(false);
+      const key = result.finishTxHash || `round-${stageData?.roundId}`;
+      if (lastSoundWinRef.current !== key) {
+        lastSoundWinRef.current = key;
+        playTargetLockChord();
+      }
+      if (!recordedReliefHashesRef.current.has(key)) {
+        recordedReliefHashesRef.current.add(key);
+        const amt = Number(result.reliefFundMon || 0);
+        if (Number.isFinite(amt) && amt > 0) {
+          setSessionReliefTotal((prev) => Number((prev + amt).toFixed(4)));
+        }
+      }
     }
   }, [result?.finishTxHash, stageData?.roundId]);
 
@@ -153,6 +219,39 @@ export default function StagePage() {
     showToast('Kayıtlı admin şifresi temizlendi.', 'info');
   };
 
+  const handleSponsorFund = useCallback(
+    async (amountMon, sponsorLabel) => {
+      const res = await fundPrizePoolTx(amountMon, sponsorLabel);
+      playSponsorChime();
+      showToast(
+        `💼 ${sponsorLabel}: +${res.amountMon} MON havuza eklendi (${res.latencyMs}ms)`,
+        'success'
+      );
+      return res;
+    },
+    [showToast]
+  );
+
+  // Subtle demo keyboard shortcuts: S=Swarm, N=Yeni Tur, M=Ses, E=Ekonomi
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'm') {
+        setSoundOn((v) => !v);
+      } else if (k === 'e') {
+        setShowEconomics((v) => !v);
+      } else if (k === 's' && stageData?.roundActive && !busyAction) {
+        requestAdminAction('swarm');
+      } else if (k === 'n' && !busyAction) {
+        requestAdminAction('start');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [stageData?.roundActive, busyAction]);
+
   const uncertainty = Number(stageData?.uncertaintyPercent ?? 100);
   const uncertaintyColor =
     uncertainty <= 25
@@ -165,55 +264,102 @@ export default function StagePage() {
   const leaderboard = stageData?.leaderboard || [];
   const activeJammersCount = stageData?.jammers?.length || 0;
 
+  // Group txFeed by blockNumber to highlight Monad's same-block parallel execution proof
+  const parallelBlockStat = useMemo(() => {
+    const counts = new Map();
+    for (const tx of txFeed) {
+      const blk = Number(tx?.blockNumber || 0);
+      if (blk > 0) {
+        counts.set(blk, (counts.get(blk) || 0) + 1);
+      }
+    }
+    let bestBlock = null;
+    let bestCount = 0;
+    for (const [blk, cnt] of counts.entries()) {
+      if (cnt > bestCount || (cnt === bestCount && blk > (bestBlock || 0))) {
+        bestCount = cnt;
+        bestBlock = blk;
+      }
+    }
+    return bestBlock ? { blockNumber: bestBlock, count: bestCount } : null;
+  }, [txFeed]);
+
+  const poolNum = Number(stageData?.prizePoolMon || 0);
+  const splitWinner = (poolNum * 0.6).toFixed(3);
+  const splitMvp = (poolNum * 0.2).toFixed(3);
+  const splitRelief = (poolNum * 0.2).toFixed(3);
+
   return (
-    <div className="min-h-screen bg-[#050a0e] text-slate-100 flex flex-col">
-      {/* Top Honest-Pitch Header */}
-      <header className="border-b border-slate-800/80 bg-[#070f15]/90 backdrop-blur px-4 lg:px-5 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-[#836ef9]/20 border border-[#836ef9]/50 flex items-center justify-center text-[#836ef9]">
-            <Radio className="h-4 w-4" />
+    <div className="min-h-screen bg-[#07090d] text-zinc-100 flex flex-col">
+      {/* Matte Hairline Command Header (Anduril Lattice / Hyperliquid aesthetic) */}
+      <header className="border-b border-zinc-800/90 bg-[#090b0f] px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <div className="h-7 w-7 rounded-sm bg-zinc-900 border border-zinc-700/80 flex items-center justify-center text-emerald-400">
+            <Radio className="h-3.5 w-3.5" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm lg:text-base font-bold tracking-wider text-white">
-                PHANTOM RADAR
-              </h1>
-              <span className="rounded bg-[#836ef9]/20 border border-[#836ef9]/40 px-1.5 py-0.5 text-[9px] font-mono text-[#c4b5fd]">
-                {CONFIG.MOCK_MODE ? 'MOCK SİMÜLASYON' : 'MONAD TESTNET'}
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Monad Üzerinde Doğrulanabilir Paralel Sinyal Lokalizasyon Protokolü (2D Canlı Tatbikat)
-            </p>
+          <div className="flex items-baseline gap-2.5 flex-wrap">
+            <h1 className="text-xs font-mono font-bold tracking-[0.16em] text-zinc-100 uppercase">
+              PHANTOM RADAR
+            </h1>
+            <span className="text-[10px] font-mono text-zinc-500 border-l border-zinc-800 pl-2.5 hidden sm:inline">
+              Doğrulanabilir Paralel Sinyal Lokalizasyon Protokolü · 2D Tatbikat
+            </span>
+            <span className="text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 bg-zinc-900 border border-zinc-800 text-zinc-400">
+              {CONFIG.MOCK_MODE ? 'SIM' : 'TESTNET'}
+            </span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
-          <span className="rounded-md border border-slate-800 bg-[#0b161f] px-2 py-0.5 text-slate-300">
-            0.3s Blok · 0.6s Finality · Chain {CONFIG.CHAIN_ID}
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+          <span className="hidden xl:inline-block px-2 py-1 bg-[#0c0f14] border border-zinc-800 text-zinc-300 tabular-nums">
+            {clockText} TRT
           </span>
+          <span className="px-2 py-1 bg-[#0c0f14] border border-zinc-800 text-zinc-400 tabular-nums">
+            0.3s BLK · 0.6s FIN · ID {CONFIG.CHAIN_ID}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowEconomics(true)}
+            title="B2B Ekonomi & Sürdürülebilirlik Modeli (E)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#0c0f14] hover:bg-zinc-900 border border-zinc-700/80 text-zinc-200 transition cursor-pointer"
+          >
+            <TrendingUp className="h-3 w-3 text-emerald-400" />
+            B2B Model
+          </button>
+          <button
+            type="button"
+            onClick={() => setSoundOn((v) => !v)}
+            title={soundOn ? 'Sonar Sesini Kapat (M)' : 'Sonar Sesini Aç (M)'}
+            className={`inline-flex items-center justify-center px-2 py-1 bg-[#0c0f14] border transition cursor-pointer ${
+              soundOn
+                ? 'border-zinc-700 text-zinc-200 hover:bg-zinc-900'
+                : 'border-zinc-800 text-zinc-600 hover:text-zinc-400'
+            }`}
+          >
+            {soundOn ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+          </button>
           <span
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 ${
+            className={`inline-flex items-center gap-1.5 px-2 py-1 border bg-[#0c0f14] ${
               wsStatus === 'connected'
-                ? 'border-[#00ff9d]/35 bg-[#00ff9d]/10 text-[#00ff9d]'
-                : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                ? 'border-zinc-800 text-emerald-400'
+                : 'border-amber-500/40 text-amber-400'
             }`}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                wsStatus === 'connected' ? 'bg-[#00ff9d]' : 'bg-amber-400 animate-ping'
+                wsStatus === 'connected' ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'
               }`}
             />
-            {wsStatus === 'connected' ? 'WS Canlı' : 'Yeniden bağlanıyor...'}
+            {wsStatus === 'connected' ? 'LIVE' : 'SYNC...'}
           </span>
           <a
             href="/play"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 rounded-md border border-[#836ef9]/40 bg-[#836ef9]/15 hover:bg-[#836ef9]/25 px-2 py-0.5 text-[#d8ccff] transition"
+            className="inline-flex items-center gap-1 px-2.5 py-1 bg-zinc-100 hover:bg-white text-zinc-950 font-semibold transition"
           >
             <Smartphone className="h-3 w-3" />
-            /play Aç
+            /play
           </a>
         </div>
       </header>
@@ -237,33 +383,29 @@ export default function StagePage() {
         </div>
       )}
 
-      {/* Main Split Grid: Large Circular Radar | Sleek Compact Sidebar */}
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-[1fr_320px] xl:grid-cols-[1fr_340px] gap-4 px-4 py-3 max-w-[1680px] w-full mx-auto items-center">
+      {/* Main Split Layout: Full Tactical Radar | Unified Docked Console Rail */}
+      <main className="flex-1 grid grid-cols-1 lg:grid-cols-[1fr_340px] xl:grid-cols-[1fr_360px] w-full">
         {/* LEFT COLUMN: Circular 2D Tactical Radar over Erciyes Dağı */}
-        <section className="relative flex flex-col items-center justify-center">
-          <div className="absolute top-1 left-2 z-20 flex items-center gap-1 rounded-full border border-slate-800 bg-[#08121a]/90 p-0.5 text-[10px] font-mono">
-            <button
-              type="button"
-              onClick={() => setMapType('s')}
-              className={`rounded-full px-2.5 py-0.5 transition cursor-pointer ${
-                mapType === 's'
-                  ? 'bg-[#00ff9d]/20 text-[#00ff9d] border border-[#00ff9d]/40'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Uydu
-            </button>
-            <button
-              type="button"
-              onClick={() => setMapType('p')}
-              className={`rounded-full px-2.5 py-0.5 transition cursor-pointer ${
-                mapType === 'p'
-                  ? 'bg-[#00ff9d]/20 text-[#00ff9d] border border-[#00ff9d]/40'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Arazi
-            </button>
+        <section className="relative flex flex-col items-center justify-center p-4 lg:p-5">
+          <div className="absolute top-3 left-4 z-20 inline-flex items-center bg-[#090b0f] border border-zinc-800 text-[10px] font-mono divide-x divide-zinc-800">
+            {[
+              { id: 's', label: 'UYDU' },
+              { id: 'p', label: 'ARAZİ' },
+              { id: 'n', label: 'GECE' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setMapType(opt.id)}
+                className={`px-2.5 py-1 tracking-wider transition cursor-pointer ${
+                  mapType === opt.id
+                    ? 'bg-zinc-800 text-zinc-100 font-semibold'
+                    : 'text-zinc-500 hover:text-zinc-300'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
 
           <RadarCanvas stageData={stageData} mapType={mapType} />
@@ -271,194 +413,295 @@ export default function StagePage() {
           {result && hideVictoryCard && (
             <button
               onClick={() => setHideVictoryCard(false)}
-              className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#00ff9d]/50 bg-[#00ff9d]/15 px-3.5 py-1 text-xs font-mono font-semibold text-[#00ff9d] hover:bg-[#00ff9d]/25 shadow-[0_0_20px_rgba(0,255,157,0.18)] transition cursor-pointer"
+              className="mt-2.5 inline-flex items-center gap-1.5 border border-emerald-500/50 bg-[#090b0f] px-3 py-1 text-[11px] font-mono text-emerald-400 hover:bg-zinc-900 transition cursor-pointer"
             >
-              <Trophy className="h-3.5 w-3.5" />
-              Zafer &amp; On-Chain Doğrulama Ekranını Aç
+              <Trophy className="h-3 w-3" />
+              TUR SONUCU &amp; ON-CHAIN KANIT
             </button>
           )}
         </section>
 
-        {/* RIGHT COLUMN: Sleek Compact Command Panel */}
-        <aside className="flex flex-col gap-2 self-start w-full">
-          {/* 1. Round Status & Uncertainty Bar */}
-          <div className="rounded-xl border border-slate-800 bg-[#08121a] p-2.5">
-            <div className="flex items-center justify-between mb-1.5">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-mono text-slate-400">TUR</span>
-                <span className="text-sm font-mono font-bold text-white">
-                  #{stageData?.roundId ?? '-'}
-                </span>
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[9px] font-mono font-semibold ${
-                    stageData?.roundActive
-                      ? 'bg-[#00ff9d]/15 text-[#00ff9d] border border-[#00ff9d]/40'
-                      : 'bg-slate-800 text-slate-400 border border-slate-700'
-                  }`}
-                >
-                  {stageData?.roundActive ? 'AKTİF' : 'BEKLİYOR'}
-                </span>
+        {/* RIGHT COLUMN: Docked Hairline Engineering Console (Zero Neon Card-Soup) */}
+        <aside className="bg-[#090b0f] border-t lg:border-t-0 lg:border-l border-zinc-800/90 flex flex-col divide-y divide-zinc-800/80 text-xs">
+          {/* SECTION 1: ROUND TELEMETRY & POOL ALLOCATION */}
+          <div className="p-3.5 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-[9px] font-mono uppercase tracking-[0.14em] text-zinc-500">
+                  OPERASYON DURUMU
+                </div>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <span className="text-base font-mono font-bold text-zinc-100 tabular-nums">
+                    TUR #{String(stageData?.roundId ?? 0).padStart(2, '0')}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 border ${
+                      stageData?.roundActive
+                        ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/5'
+                        : 'border-zinc-700 text-zinc-500 bg-zinc-900'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        stageData?.roundActive ? 'bg-emerald-400' : 'bg-zinc-600'
+                      }`}
+                    />
+                    {stageData?.roundActive ? 'AKTİF' : 'BEKLEME'}
+                  </span>
+                </div>
               </div>
+
               <div className="text-right">
-                <div className="text-[9px] font-mono text-slate-400 leading-none">HAVUZ</div>
-                <div className="text-xs font-mono font-bold text-[#c4b5fd] mt-0.5">
-                  {stageData?.prizePoolMon ?? '0.100'} MON
+                <div className="text-[9px] font-mono uppercase tracking-[0.14em] text-zinc-500">
+                  ÖDÜL HAVUZU
+                </div>
+                <div className="flex items-center justify-end gap-1.5 mt-0.5">
+                  <span className="text-sm font-mono font-bold text-zinc-100 tabular-nums">
+                    {stageData?.prizePoolMon ?? '0.100'}{' '}
+                    <span className="text-zinc-500 text-[10px]">MON</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSponsorModal(true)}
+                    title="Kontrattaki fundPrizePool() ile B2B ödül havuzu fonla"
+                    className="inline-flex items-center gap-0.5 border border-zinc-700 hover:border-zinc-500 bg-zinc-900 hover:bg-zinc-800 px-1.5 py-0.5 text-[9px] font-mono font-semibold text-zinc-200 transition cursor-pointer"
+                  >
+                    +FONLA
+                  </button>
                 </div>
               </div>
             </div>
 
-            {/* Uncertainty Progress Bar */}
-            <div className="mb-1.5">
-              <div className="flex justify-between text-[10px] font-mono mb-0.5">
-                <span className="text-slate-400">Belirsizlik</span>
-                <span className="text-slate-200 font-semibold">%{uncertainty.toFixed(1)}</span>
+            {/* Uncertainty Bar (Crisp 2px precision gauge) */}
+            <div>
+              <div className="flex items-center justify-between text-[10px] font-mono mb-1">
+                <span className="text-zinc-500 uppercase tracking-wider">ARAMA BELİRSİZLİĞİ</span>
+                <span className="text-zinc-200 font-semibold tabular-nums">
+                  {uncertainty.toFixed(1)}%
+                </span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+              <div className="h-1 w-full bg-zinc-900 overflow-hidden">
                 <div
-                  className={`h-full transition-all duration-300 ${uncertaintyColor}`}
-                  style={{ width: `${Math.max(4, Math.min(100, uncertainty))}%` }}
+                  className={`h-full transition-all duration-300 ${
+                    uncertainty <= 25
+                      ? 'bg-emerald-400'
+                      : uncertainty <= 55
+                      ? 'bg-amber-400'
+                      : 'bg-rose-500'
+                  }`}
+                  style={{ width: `${Math.max(3, Math.min(100, uncertainty))}%` }}
                 />
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1.5 border-t border-slate-800/80">
-              <span>Commit: {shortHex(stageData?.commitHash, 8, 4) || '—'}</span>
-              <span className={activeJammersCount > 0 ? 'text-[#ff3b5c]' : ''}>
-                Jammer: {activeJammersCount}
-              </span>
+            {/* Technical Metadata Row */}
+            <div className="grid grid-cols-2 gap-2 pt-1 text-[10px] font-mono">
+              <div className="bg-[#0d1016] border border-zinc-800/80 px-2 py-1">
+                <div className="text-[8px] text-zinc-500 uppercase tracking-wider">COMMIT HASH</div>
+                <div className="text-zinc-300 truncate mt-0.5">
+                  {shortHex(stageData?.commitHash, 8, 5) || '—'}
+                </div>
+              </div>
+              <div className="bg-[#0d1016] border border-zinc-800/80 px-2 py-1 flex items-center justify-between">
+                <div>
+                  <div className="text-[8px] text-zinc-500 uppercase tracking-wider">PARAZİT</div>
+                  <div
+                    className={`font-semibold mt-0.5 tabular-nums ${
+                      activeJammersCount > 0 ? 'text-rose-400' : 'text-zinc-300'
+                    }`}
+                  >
+                    {activeJammersCount} JAMMER
+                  </div>
+                </div>
+                {sessionReliefTotal > 0 && (
+                  <div className="text-right">
+                    <div className="text-[8px] text-zinc-500 uppercase">AFET FONU</div>
+                    <div className="text-emerald-400 font-semibold mt-0.5 tabular-nums">
+                      {sessionReliefTotal.toFixed(3)}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Proportional 3-Way Payout Split Gauge (Clean Hardware Bar, Zero Rainbow Pills) */}
+            <div className="pt-0.5">
+              <div className="flex h-1 w-full overflow-hidden bg-zinc-900 mb-1.5">
+                <div className="w-[60%] bg-emerald-500/80" />
+                <div className="w-[20%] bg-zinc-400" />
+                <div className="w-[20%] bg-sky-500/80" />
+              </div>
+              <div className="grid grid-cols-3 text-[9px] font-mono text-zinc-400 tabular-nums">
+                <div>
+                  <span className="text-emerald-400">60%</span> BULAN{' '}
+                  <span className="text-zinc-200">{splitWinner}</span>
+                </div>
+                <div className="text-center">
+                  <span className="text-zinc-200">20%</span> MVP{' '}
+                  <span className="text-zinc-200">{splitMvp}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-sky-400">20%</span> AFET{' '}
+                  <span className="text-zinc-200">{splitRelief}</span>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* 2. Compact Admin Controls (12-Wallet Swarm + Start + Cancel) */}
-          <div className="rounded-xl border border-[#836ef9]/35 bg-[#0b1320] px-2.5 py-2">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[9px] font-mono font-semibold text-[#c4b5fd] uppercase tracking-wider">
-                Kontrol (Admin)
+          {/* SECTION 2: COMMAND CONTROLS (Matte Hardware Buttons) */}
+          <div className="p-3.5">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[9px] font-mono uppercase tracking-[0.14em] text-zinc-500">
+                KOMUTA KONTROLÜ
               </span>
               <button
                 onClick={clearStoredSecret}
-                className="inline-flex items-center gap-1 text-[9px] font-mono text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="inline-flex items-center gap-1 text-[9px] font-mono text-zinc-500 hover:text-zinc-300 cursor-pointer"
                 title="Kayıtlı admin şifresini sıfırla"
               >
                 <KeyRound className="h-2.5 w-2.5" />
-                Şifre Sıfırla
+                AUTH SIFIRLA
               </button>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="grid grid-cols-[1fr_auto_auto] gap-1.5">
               <button
                 onClick={() => requestAdminAction('swarm')}
                 disabled={busyAction !== null || !stageData?.roundActive}
-                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-[#836ef9] hover:bg-[#735bf5] disabled:opacity-45 disabled:cursor-not-allowed px-2 py-1 text-[10px] font-bold text-white shadow-[0_0_12px_rgba(131,110,249,0.25)] transition cursor-pointer whitespace-nowrap"
+                title="12 ayrı cüzdandan paralel TX başlat (Kısayol: S)"
+                className="inline-flex items-center justify-center gap-1.5 bg-zinc-100 hover:bg-white disabled:opacity-35 disabled:cursor-not-allowed px-2.5 py-1.5 text-[10px] font-mono font-bold text-zinc-950 tracking-wide transition cursor-pointer whitespace-nowrap"
               >
                 <Zap className="h-3 w-3 shrink-0" />
-                {busyAction === 'swarm' ? 'Swarm...' : 'Swarm (12)'}
+                {busyAction === 'swarm' ? 'SWARM...' : 'SWARM (12 TX)'}
               </button>
 
               <button
                 onClick={() => requestAdminAction('start')}
                 disabled={busyAction !== null}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#00ff9d]/40 bg-[#00ff9d]/10 hover:bg-[#00ff9d]/20 disabled:opacity-45 px-2 py-1 text-[10px] font-mono font-semibold text-[#00ff9d] transition cursor-pointer whitespace-nowrap"
+                title="Yeni tur başlat (Kısayol: N)"
+                className="inline-flex items-center justify-center gap-1 border border-zinc-700 hover:border-zinc-500 bg-[#0f131a] hover:bg-zinc-900 disabled:opacity-35 px-2.5 py-1.5 text-[10px] font-mono font-medium text-zinc-200 transition cursor-pointer whitespace-nowrap"
               >
-                <Play className="h-2.5 w-2.5 shrink-0" />
-                {busyAction === 'start' ? '...' : 'Yeni Tur'}
+                <Play className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
+                {busyAction === 'start' ? '...' : 'YENİ TUR'}
               </button>
 
               <button
                 onClick={() => requestAdminAction('cancel')}
                 disabled={busyAction !== null || !stageData?.roundActive}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#ff3b5c]/40 bg-[#ff3b5c]/10 hover:bg-[#ff3b5c]/20 disabled:opacity-45 px-2 py-1 text-[10px] font-mono font-semibold text-[#ff8599] transition cursor-pointer whitespace-nowrap"
+                title="Aktif turu iptal et"
+                className="inline-flex items-center justify-center gap-1 border border-zinc-800 hover:border-rose-500/60 bg-[#0f131a] hover:bg-rose-950/30 disabled:opacity-35 px-2 py-1.5 text-[10px] font-mono font-medium text-zinc-400 hover:text-rose-400 transition cursor-pointer whitespace-nowrap"
               >
                 <XCircle className="h-2.5 w-2.5 shrink-0" />
-                {busyAction === 'cancel' ? '...' : 'İptal'}
+                {busyAction === 'cancel' ? '...' : 'İPTAL'}
               </button>
             </div>
           </div>
 
-          {/* 3. Live Monad TX Feed */}
-          <div className="rounded-xl border border-slate-800 bg-[#08121a] p-2.5 flex flex-col max-h-44">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-slate-300 uppercase">
-                <Activity className="h-3 w-3 text-[#00ff9d]" />
-                Canlı TX Akışı
+          {/* SECTION 3: LIVE TELEMETRY TAPE & SPARKLINE */}
+          <div className="p-3.5 flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-mono uppercase tracking-[0.14em] text-zinc-500">
+                ON-CHAIN İŞLEM AKIŞI
               </span>
-              <span className="text-[9px] font-mono text-slate-500">
-                {txFeed.length} kayıt
+              <span className="text-[9px] font-mono text-zinc-500 tabular-nums">
+                {txFeed.length} KAYIT
               </span>
             </div>
 
-            <div className="overflow-y-auto space-y-1 pr-0.5 text-[10px] font-mono">
+            <SignalSparkline pings={stageData?.pings || []} txFeed={txFeed} />
+
+            {parallelBlockStat && parallelBlockStat.count >= 2 && (
+              <div className="border-l-2 border-emerald-400 bg-[#0d1218] px-2.5 py-1.5 flex items-center justify-between text-[10px] font-mono">
+                <span className="text-zinc-200 font-semibold">
+                  PARALEL BLOK: {parallelBlockStat.count} TX / 0.3s
+                </span>
+                <span className="text-emerald-400 tabular-nums">
+                  #{parallelBlockStat.blockNumber}
+                </span>
+              </div>
+            )}
+
+            {/* Terminal-Style 4-Column Tape (Zero Emojis) */}
+            <div className="max-h-36 overflow-y-auto border border-zinc-800/80 bg-[#07090d]">
               {txFeed.length === 0 ? (
-                <div className="text-slate-500 py-2 text-center text-[10px]">
-                  Henüz işlem yok — /play veya Swarm başlat.
+                <div className="text-zinc-600 py-4 text-center text-[10px] font-mono">
+                  İŞLEM BEKLENİYOR — /play VEYA SWARM
                 </div>
               ) : (
-                txFeed.slice(0, 20).map((tx, idx) => (
-                  <a
-                    key={`${tx.txHash}-${idx}`}
-                    href={txExplorerUrl(tx.txHash)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center justify-between gap-1.5 rounded-md bg-[#0d1b26] hover:bg-[#122434] border border-slate-800/80 px-2 py-1 transition"
-                  >
-                    <div className="flex items-center gap-1 min-w-0">
-                      <span>
-                        {tx.type === 'JAMMER' ? '🚨' : tx.type === 'SWARM' ? '⚡' : '📡'}
-                      </span>
-                      <span className="text-slate-200 truncate">{tx.nickname}</span>
-                      {tx.blockNumber && (
-                        <span className="text-[9px] text-[#c4b5fd]/80">
-                          #{tx.blockNumber}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[#00ff9d]">{tx.latencyMs ?? 300}ms</span>
-                      <span className="text-slate-400">{shortHex(tx.txHash, 5, 3)}</span>
-                    </div>
-                  </a>
-                ))
+                <div className="divide-y divide-zinc-900 text-[10px] font-mono tabular-nums">
+                  {txFeed.slice(0, 20).map((tx, idx) => {
+                    const tag =
+                      tx.type === 'JAMMER'
+                        ? { code: 'JMR', cls: 'text-rose-400 border-rose-500/30' }
+                        : tx.type === 'SWARM'
+                        ? { code: 'SWM', cls: 'text-emerald-400 border-emerald-500/30' }
+                        : tx.type === 'SPONSOR'
+                        ? { code: 'FND', cls: 'text-sky-400 border-sky-500/30' }
+                        : { code: 'PNG', cls: 'text-zinc-300 border-zinc-700' };
+                    return (
+                      <a
+                        key={`${tx.txHash}-${idx}`}
+                        href={txExplorerUrl(tx.txHash)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between gap-2 px-2 py-1 hover:bg-zinc-900/90 transition"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`text-[8px] px-1 border leading-tight ${tag.cls}`}
+                          >
+                            {tag.code}
+                          </span>
+                          <span className="text-zinc-200 truncate">{tx.nickname}</span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-emerald-400/90">
+                            {tx.latencyMs ?? 300}ms
+                          </span>
+                          <span className="text-zinc-500">{shortHex(tx.txHash, 5, 3)}</span>
+                        </div>
+                      </a>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>
 
-          {/* 4. Information Gain Leaderboard */}
-          <div className="rounded-xl border border-slate-800 bg-[#08121a] p-2.5">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-slate-300 uppercase">
-                <Award className="h-3 w-3 text-[#836ef9]" />
-                Liderlik (MVP %20)
+          {/* SECTION 4: INFORMATION GAIN TABLE (MVP %20) */}
+          <div className="p-3.5">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[9px] font-mono uppercase tracking-[0.14em] text-zinc-500">
+                BİLGİ KAZANCI SIRALAMASI (MVP %20)
               </span>
-              <span className="text-[9px] font-mono text-slate-500">Info Gain</span>
+              <span className="text-[9px] font-mono text-zinc-600">Δσ GAIN</span>
             </div>
 
             {leaderboard.length === 0 ? (
-              <div className="text-[10px] font-mono text-slate-500 py-1.5 text-center">
-                İlk ping sonrası sıralama oluşur.
+              <div className="text-[10px] font-mono text-zinc-600 py-2 text-center border border-zinc-800/70 bg-[#07090d]">
+                İLK SENSÖR VERİSİ BEKLENİYOR
               </div>
             ) : (
-              <div className="space-y-1 text-[11px] font-mono">
+              <div className="border border-zinc-800/80 bg-[#07090d] divide-y divide-zinc-900 text-[10px] font-mono tabular-nums">
                 {leaderboard.slice(0, 5).map((p, i) => (
                   <div
                     key={`${p.address || p.nickname}-${i}`}
-                    className={`flex items-center justify-between rounded-md px-2 py-1 border ${
-                      i === 0
-                        ? 'border-[#836ef9]/45 bg-[#836ef9]/15'
-                        : 'border-slate-800/80 bg-[#0d1b26]'
+                    className={`flex items-center justify-between px-2 py-1.5 ${
+                      i === 0 ? 'bg-zinc-900/70' : ''
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-slate-400 text-[10px]">#{i + 1}</span>
-                      <span className="text-white truncate">{p.nickname}</span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-zinc-500 w-4">0{i + 1}</span>
+                      <span className="text-zinc-100 truncate">{p.nickname}</span>
                       {i === 0 && (
-                        <span className="rounded bg-[#836ef9]/30 px-1 text-[8px] text-[#e9d5ff]">
+                        <span className="text-[8px] uppercase tracking-wider px-1 border border-emerald-500/40 text-emerald-400">
                           MVP
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-slate-400 text-[9px]">{p.pings}p</span>
-                      <span className="text-[#00ff9d] font-bold">
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="text-zinc-500">{p.pings} TX</span>
+                      <span className="text-emerald-400 font-semibold w-11 text-right">
                         +{Number(p.infoGain || 0).toFixed(1)}
                       </span>
                     </div>
@@ -468,24 +711,23 @@ export default function StagePage() {
             )}
           </div>
 
-          {/* 5. Compact QR Card */}
-          <div className="rounded-xl border border-slate-800 bg-[#08121a] p-2 flex items-center gap-2.5">
-            <div className="rounded-lg bg-white p-1 shrink-0">
-              <QRCodeSVG value={playUrl} size={52} level="M" />
+          {/* SECTION 5: TERMINAL ACCESS (QR FOOTER) */}
+          <div className="p-3.5 mt-auto bg-[#07090d] flex items-center gap-3">
+            <div className="bg-white p-1 border border-zinc-700 shrink-0">
+              <QRCodeSVG value={playUrl} size={50} level="M" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-[11px] font-bold text-white flex items-center gap-1">
-                <CheckCircle2 className="h-3 w-3 text-[#00ff9d] shrink-0" />
-                Mobil Kumanda (/play)
+              <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-zinc-200">
+                SAHA TERMİNALİ · /play
               </div>
-              <p className="text-[10px] text-slate-400 leading-tight mt-0.5">
+              <p className="text-[10px] text-zinc-500 mt-0.5 leading-snug">
                 Otomatik Burner Wallet · 0.03 MON fonlu
               </p>
               <a
                 href={playUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-block mt-0.5 text-[9px] font-mono text-[#c4b5fd] hover:underline truncate max-w-full"
+                className="inline-block mt-0.5 text-[9px] font-mono text-zinc-400 hover:text-zinc-200 underline decoration-zinc-700 truncate max-w-full"
               >
                 {playUrl}
               </a>
@@ -636,6 +878,22 @@ export default function StagePage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* B2B Economics & Financial Model Modal */}
+      {showEconomics && (
+        <EconomicsModal
+          onClose={() => setShowEconomics(false)}
+          onOpenSponsor={() => setShowSponsorModal(true)}
+        />
+      )}
+
+      {/* Live B2B Sponsor Fund Modal (fundPrizePool) */}
+      {showSponsorModal && (
+        <SponsorFundModal
+          onClose={() => setShowSponsorModal(false)}
+          onFund={handleSponsorFund}
+        />
       )}
 
       {/* Admin Secret Modal */}

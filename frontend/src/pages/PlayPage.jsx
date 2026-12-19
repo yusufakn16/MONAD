@@ -273,6 +273,7 @@ export default function PlayPage() {
           type: 'ping',
           hint,
           rssi,
+          rssiDbm: res?.rssiDbm != null ? Number(res.rssiDbm) : null,
           infoGain,
           latencyMs: tx.latencyMs,
           jammed: Boolean(res?.jammed),
@@ -316,10 +317,27 @@ export default function PlayPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-[#050a0e] p-3 mb-4 text-xs text-slate-300 space-y-1">
-            <div>✓ Tarayıcında otomatik Burner Wallet açılır</div>
-            <div>✓ Sunucu anında 0.03 Test MON yollar</div>
-            <div>✓ MetaMask yok, pop-up yok — dokun ve tara!</div>
+          <div className="rounded-2xl border border-slate-800 bg-[#050a0e] p-3.5 mb-4 text-xs text-slate-300 space-y-2 leading-relaxed">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-[#00ff9d] mb-1">
+              Nasıl Oynanır?
+            </div>
+            <div>
+              ✓ <strong className="text-white">SOS Ping (Ücretsiz):</strong> Haritada dokunduğun
+              noktadan sinyal gücü (dBm) ve sıcaklık ipucu al, gizli vericiyi üçgenleyerek bul.
+            </div>
+            <div>
+              ✓ <strong className="text-white">Jammer (0.005 MON):</strong> Rakiplerin ölçümünü 20
+              sn bozan parazit bırak; ücret direkt ödül havuzuna eklenir.
+            </div>
+            <div>
+              ✓ <strong className="text-white">Ödül Paylaşımı:</strong> Hedefi bulan{' '}
+              <span className="text-[#00ff9d]">%60</span>, alanı en çok daraltan{' '}
+              <span className="text-[#c4b5fd]">%20 MVP</span>, kalan{' '}
+              <span className="text-sky-300">%20 Afet Fonu</span>&apos;na otomatik aktarılır.
+            </div>
+            <div className="pt-1.5 border-t border-slate-800/80 text-[10px] font-mono text-slate-400">
+              Cüzdanın ve 0.03 Test MON bakiyen girişte otomatik hazırlanır.
+            </div>
           </div>
 
           <label className="block text-xs font-mono text-slate-400 mb-1.5">
@@ -425,7 +443,11 @@ export default function PlayPage() {
           >
             <div className="flex items-center gap-2">
               <span className="font-bold">{hintStyle(feedback.hint).label}</span>
-              <span className="opacity-85">RSSI %{Math.round(feedback.rssi * 100)}</span>
+              <span className="opacity-85">
+                {feedback.rssiDbm != null
+                  ? `${feedback.rssiDbm.toFixed(1)} dBm`
+                  : `RSSI %${Math.round(feedback.rssi * 100)}`}
+              </span>
               {feedback.jammed && (
                 <span className="rounded bg-[#ff3b5c]/40 px-1 text-[10px]">PARAZİT</span>
               )}

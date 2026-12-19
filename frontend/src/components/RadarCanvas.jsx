@@ -8,6 +8,19 @@ function rssiToColor(rssi) {
   return '#94a3b8'; // Soğuk
 }
 
+function estimateRangeUnits(ping, rfTelemetry) {
+  if (ping?.rssiDbm != null) {
+    const p0 = Number(rfTelemetry?.estimatedP0 ?? -40.0);
+    const n = Math.max(1.5, Number(rfTelemetry?.estimatedN ?? 2.8));
+    const d = Math.pow(10, (p0 - Number(ping.rssiDbm)) / (10 * n));
+    if (Number.isFinite(d)) {
+      return Math.max(24, Math.min(580, d));
+    }
+  }
+  const rssi = Math.max(0.06, Math.min(0.99, Number(ping?.rssi ?? 0.45)));
+  return Math.max(24, Math.min(580, -350 * Math.log(rssi)));
+}
+
 export default function RadarCanvas({ stageData, mapType = 's' }) {
   const canvasRef = useRef(null);
   const dataRef = useRef(stageData);
@@ -57,17 +70,15 @@ export default function RadarCanvas({ stageData, mapType = 's' }) {
       const data = dataRef.current;
       const result = data?.result || data?.winner || null;
 
-      // Transparent canvas so Google Maps mountainous terrain shows cleanly underneath
       ctx.clearRect(0, 0, w, h);
 
       ctx.save();
-      // Clip all radar elements cleanly inside the circular scope
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       ctx.clip();
 
       // 1. Subtle tactical grid
-      ctx.strokeStyle = 'rgba(0, 255, 157, 0.11)';
+      ctx.strokeStyle = 'rgba(0, 255, 157, 0.1)';
       ctx.lineWidth = 1;
       for (let g = 100; g < 1000; g += 100) {
         const pos = g * scale;
@@ -83,7 +94,7 @@ export default function RadarCanvas({ stageData, mapType = 's' }) {
       }
 
       // 2. Concentric circular radar range rings
-      ctx.strokeStyle = 'rgba(0, 255, 157, 0.24)';
+      ctx.strokeStyle = 'rgba(0, 255, 157, 0.22)';
       ctx.lineWidth = 1;
       [0.2, 0.4, 0.6, 0.8, 0.98].forEach((r) => {
         ctx.beginPath();
@@ -91,8 +102,8 @@ export default function RadarCanvas({ stageData, mapType = 's' }) {
         ctx.stroke();
       });
 
-      // Crosshair + diagonal bearings
-      ctx.strokeStyle = 'rgba(0, 255, 157, 0.22)';
+      // Crosshair axes
+      ctx.strokeStyle = 'rgba(0, 255, 157, 0.2)';
       ctx.beginPath();
       ctx.moveTo(cx, cy - radius);
       ctx.lineTo(cx, cy + radius);
@@ -111,7 +122,7 @@ export default function RadarCanvas({ stageData, mapType = 's' }) {
         ctx.stroke();
       }
 
-      // Compass labels (N / E / S / W)
+      // Compass labels
       ctx.fillStyle = 'rgba(0, 255, 157, 0.85)';
       ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
@@ -121,14 +132,14 @@ export default function RadarCanvas({ stageData, mapType = 's' }) {
       ctx.fillText('D', size - 18, cy);
       ctx.fillText('B', 18, cy);
 
-      // 3. Rotating Neon Green Sweep Cone (1 rev / 3.2s)
+      // 3. Rotating Neon Green Sweep Cone
       const angle = ((now / 1000) * (Math.PI * 2)) / 3.2;
       const sweepArc = 0.55;
       const sweepSteps = 14;
       for (let s = 0; s < sweepSteps; s++) {
         const a0 = angle - (sweepArc * (s + 1)) / sweepSteps;
         const a1 = angle - (sweepArc * s) / sweepSteps;
-        const alpha = ((sweepSteps - s) / sweepSteps) * 0.16;
+        const alpha = ((sweepSteps - s) / sweepSteps) * 0.15;
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.arc(cx, cy, radius, a0, a1);
@@ -137,8 +148,8 @@ export default function RadarCanvas({ stageData, mapType = 's' }) {
         ctx.fill();
       }
 
-      ctx.strokeStyle = 'rgba(0, 255, 157, 0.85)';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = 'rgba(0, 255, 157, 0.82)';
+      ctx.lineWidth = 1.7;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius);
@@ -179,7 +190,28 @@ export default function RadarCanvas({ stageData, mapType = 's' }) {
         ctx.restore();
       }
 
-      // 5. 500 Monad Purple Probability Particles (crisp circular dots)
+      // 5. Live Trilateration RSSI Distance Arcs (last 3 sensors — zero clutter!)
+      const pings = data?.pings || [];
+      const triPings = pings.slice(-3);
+      if (triPings.length > 0 && !result) {
+        ctx.save();
+        ctx.setLineDash([4, 6]);
+        ctx.lineWidth = 1.25;
+        triPings.forEach((p, idx) => {
+          const px = p.x * scale;
+          const py = p.y * scale;
+          const rangeR = estimateRangeUnits(p, data?.rfTelemetry) * scale;
+          const col = rssiToColor(p.rssi ?? 0.5);
+          ctx.strokeStyle = col;
+          ctx.globalAlpha = idx === triPings.length - 1 ? 0.55 : 0.28;
+          ctx.beginPath();
+          ctx.arc(px, py, rangeR, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+        ctx.restore();
+      }
+
+      // 6. 500 Monad Purple Probability Particles + Centroid Estimation Lock
       const particles = data?.particles || [];
       if (particles.length > 0) {
         let sumX = 0;
@@ -197,25 +229,58 @@ export default function RadarCanvas({ stageData, mapType = 's' }) {
           ctx.fill();
         }
 
-        // Subtle centroid estimate reticle when uncertainty drops below 70%
+        // Estimated Target Centroid Reticle (EST: X, Y) once particles start converging
         const unc = Number(data?.uncertaintyPercent ?? 100);
-        if (unc < 70 && !result) {
+        if (unc < 85 && pings.length > 0 && !result) {
           const mx = sumX / particles.length;
           const my = sumY / particles.length;
-          const estR = Math.max(12, (unc / 100) * size * 0.24);
+          const estX = Math.round(mx / scale);
+          const estY = Math.round(my / scale);
+          const estR = Math.max(14, (unc / 100) * size * 0.22);
+
           ctx.save();
-          ctx.strokeStyle = 'rgba(196, 181, 253, 0.8)';
-          ctx.lineWidth = 1.4;
-          ctx.setLineDash([4, 3]);
+          // Confidence ellipse ring
+          ctx.strokeStyle = 'rgba(0, 255, 157, 0.55)';
+          ctx.lineWidth = 1.3;
+          ctx.setLineDash([4, 4]);
           ctx.beginPath();
           ctx.arc(mx, my, estR, 0, Math.PI * 2);
           ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Tactical corner lock brackets
+          const b = 10;
+          const c = 4;
+          ctx.strokeStyle = '#00ff9d';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          // Top-left
+          ctx.moveTo(mx - b, my - b + c);
+          ctx.lineTo(mx - b, my - b);
+          ctx.lineTo(mx - b + c, my - b);
+          // Top-right
+          ctx.moveTo(mx + b - c, my - b);
+          ctx.lineTo(mx + b, my - b);
+          ctx.lineTo(mx + b, my - b + c);
+          // Bottom-left
+          ctx.moveTo(mx - b, my + b - c);
+          ctx.lineTo(mx - b, my + b);
+          ctx.lineTo(mx - b + c, my + b);
+          // Bottom-right
+          ctx.moveTo(mx + b - c, my + b);
+          ctx.lineTo(mx + b, my + b);
+          ctx.lineTo(mx + b, my + b - c);
+          ctx.stroke();
+
+          ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#00ff9d';
+          ctx.fillText(`EST (${estX}, ${estY})`, mx, my - b - 7);
           ctx.restore();
         }
       }
 
-      // 6. Recent Pings (Expanding Heat Ripples)
-      const pings = data?.pings || [];
+      // 7. Recent Pings (Expanding Heat Ripples)
       const recentPings = pings.slice(-18);
       for (let i = 0; i < recentPings.length; i++) {
         const p = recentPings[i];
@@ -257,7 +322,7 @@ export default function RadarCanvas({ stageData, mapType = 's' }) {
         ctx.restore();
       }
 
-      // 7. Target Lock Beacon when round is finished
+      // 8. Target Lock Beacon when round is finished
       if (result && result.targetX != null && result.targetY != null) {
         const tx = result.targetX * scale;
         const ty = result.targetY * scale;
@@ -306,25 +371,48 @@ export default function RadarCanvas({ stageData, mapType = 's' }) {
     return () => cancelAnimationFrame(rafId);
   }, []);
 
+  const rf = stageData?.rfTelemetry || null;
+  const lastPing = stageData?.pings?.length
+    ? stageData.pings[stageData.pings.length - 1]
+    : null;
+
   return (
     <div className="relative flex flex-col items-center justify-center w-full">
       {/* Strictly 1:1 Circular Radar Scope over Google Maps Erciyes Dağı */}
-      <div className="relative w-[min(80vh,100%)] aspect-square rounded-full border-2 border-[#00ff9d]/40 bg-[#050a0e] shadow-[0_0_55px_rgba(0,255,157,0.14),inset_0_0_40px_rgba(0,0,0,0.85)] overflow-hidden ring-4 ring-[#836ef9]/15">
+      <div className="relative w-[min(78vh,100%)] aspect-square rounded-full border border-zinc-700/80 bg-[#07090d] shadow-[inset_0_0_40px_rgba(0,0,0,0.9)] overflow-hidden ring-1 ring-emerald-500/20">
         <MountainMapLayer mapType={mapType} />
         <canvas ref={canvasRef} className="relative z-10 w-full h-full block" />
       </div>
 
-      {/* Clean Radar Telemetry Badges underneath the circular scope */}
-      <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 text-[10px] font-mono">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#08121a] border border-[#00ff9d]/30 px-2.5 py-0.5 text-[#00ff9d]">
-          <span className="h-1.5 w-1.5 rounded-full bg-[#00ff9d] animate-pulse" />
-          500 PARÇACIK · TRILATERATION
+      {/* Live RBPF Calibration-Free RF Telemetry Strip (Flat Hairline Console Style) */}
+      <div className="mt-3 flex flex-wrap items-center justify-center bg-[#090b0f] border border-zinc-800 divide-x divide-zinc-800 text-[10px] font-mono tabular-nums">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-emerald-400">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          RBPF · 500p
         </span>
-        <span className="rounded-full bg-[#08121a] border border-slate-800 px-2.5 py-0.5 text-slate-300">
-          Bölge: Erciyes Dağı, Kayseri (38.53°N, 35.45°E)
+
+        <span
+          className="px-2.5 py-1 text-zinc-300"
+          title="Kalibrasyonsuz RBPF tarafından sahada canlı kestirilen RF kanal parametreleri"
+        >
+          <span className="text-zinc-500">P0</span>{' '}
+          {rf?.estimatedP0 != null ? `${Number(rf.estimatedP0).toFixed(1)}dBm` : '-40.0dBm'}
+          {' · '}
+          <span className="text-zinc-500">n</span>{' '}
+          {rf?.estimatedN != null ? Number(rf.estimatedN).toFixed(2) : '2.80'}
+          {' · '}
+          <span className="text-zinc-500">Neff</span>{' '}
+          {rf?.neff != null ? Math.round(Number(rf.neff)) : 500}
         </span>
-        <span className="rounded-full bg-[#08121a] border border-slate-800 px-2.5 py-0.5 text-slate-400">
-          Sıradaki Adım: Gerçek Mobil GPS/BLE &amp; RTL-SDR Sensör Entegrasyonu
+
+        {lastPing?.rssiDbm != null && (
+          <span className="px-2.5 py-1 text-zinc-200">
+            <span className="text-zinc-500">RSSI</span> {Number(lastPing.rssiDbm).toFixed(1)}dBm
+          </span>
+        )}
+
+        <span className="px-2.5 py-1 text-zinc-500">
+          ERCİYES 38.53°N 35.45°E · FAZ 2: GPS/BLE &amp; RTL-SDR
         </span>
       </div>
     </div>

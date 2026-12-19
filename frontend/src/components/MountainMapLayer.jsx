@@ -7,8 +7,14 @@ const TILES_Y = [1571, 1572, 1573];
 const ZOOM = 12;
 
 export default function MountainMapLayer({ mapType = 's' }) {
-  // mapType: 's' = Google Maps Satellite, 'p' = Google Maps Terrain
+  // mapType: 's' = Google Satellite, 'p' = Google Terrain, 'n' = Night-Ops (NVD monochrome green)
   const lyrs = mapType === 'p' ? 'p' : 's';
+  const mapFilter =
+    mapType === 'n'
+      ? 'grayscale(1) brightness(0.46) contrast(1.45) sepia(1) hue-rotate(95deg) saturate(2.1)'
+      : mapType === 'p'
+      ? 'invert(0.88) hue-rotate(175deg) brightness(0.68) contrast(1.25) saturate(0.85)'
+      : 'brightness(0.56) contrast(1.22) saturate(0.82)';
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#061015]">
@@ -43,12 +49,7 @@ export default function MountainMapLayer({ mapType = 's' }) {
       {/* Real Google Maps 3x3 Mountain Tile Grid (Erciyes Dağı, Kayseri) */}
       <div
         className="absolute inset-0 grid grid-cols-3 grid-rows-3 w-full h-full scale-[1.04]"
-        style={{
-          filter:
-            lyrs === 'p'
-              ? 'invert(0.88) hue-rotate(175deg) brightness(0.68) contrast(1.25) saturate(0.85)'
-              : 'brightness(0.56) contrast(1.22) saturate(0.82)',
-        }}
+        style={{ filter: mapFilter }}
       >
         {TILES_Y.map((ty) =>
           TILES_X.map((tx, idx) => (

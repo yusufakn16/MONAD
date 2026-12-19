@@ -43,9 +43,14 @@ function randn() {
 }
 
 function createUniformParticles() {
+  // Match backend circular Erciyes radar disk sampling (radius <= 475 around 500,500)
   const pts = [];
   for (let i = 0; i < NUM_PARTICLES; i++) {
-    pts.push([Math.round(Math.random() * 1000), Math.round(Math.random() * 1000)]);
+    const r = 475 * Math.sqrt(Math.random());
+    const ang = Math.random() * Math.PI * 2;
+    const x = Math.max(0, Math.min(1000, Math.round(500 + r * Math.cos(ang))));
+    const y = Math.max(0, Math.min(1000, Math.round(500 + r * Math.sin(ang))));
+    pts.push([x, y]);
   }
   return pts;
 }
@@ -72,16 +77,26 @@ function computeStd(particles) {
 }
 
 function createFreshRound(roundId, carryPool = 0) {
-  const targetX = Math.floor(150 + Math.random() * 700);
-  const targetY = Math.floor(150 + Math.random() * 700);
+  // Target inside circular Erciyes radar scope (r in 80..360)
+  const r = 80 + Math.random() * 280;
+  const ang = Math.random() * Math.PI * 2;
+  const targetX = Math.round(500 + r * Math.cos(ang));
+  const targetY = Math.round(500 + r * Math.sin(ang));
   const particles = createUniformParticles();
   const basePool = Number((0.1 + carryPool).toFixed(4));
+  const p0True = Number((-43 + Math.random() * 6).toFixed(2));
+  const nTrue = Number((2.5 + Math.random() * 0.6).toFixed(2));
   return {
     roundId,
     roundActive: true,
     commitHash: randomHex(32),
     targetX,
     targetY,
+    p0True,
+    nTrue,
+    estP0: -40.0,
+    estN: 2.8,
+    neff: NUM_PARTICLES,
     prizePool: basePool,
     particles,
     initialStd: computeStd(particles),
@@ -126,6 +141,11 @@ function buildStagePayload() {
     prizePoolMon: state.prizePool.toFixed(3),
     particles: state.particles,
     uncertaintyPercent: Number(state.uncertaintyPercent.toFixed(1)),
+    rfTelemetry: {
+      neff: Number((state.neff ?? NUM_PARTICLES).toFixed(1)),
+      estimatedP0: Number((state.estP0 ?? -40.0).toFixed(2)),
+      estimatedN: Number((state.estN ?? 2.8).toFixed(2)),
+    },
     pings: state.pings.slice(-24),
     jammers: getActiveJammers(),
     leaderboard,
@@ -218,7 +238,12 @@ function runParticleFilterStep(px, py) {
 
   const dTrue = Math.hypot(px - state.targetX, py - state.targetY);
   const sigma = inJammer ? 165.0 : 55.0;
-  const dMeas = Math.max(0, dTrue + randn() * (sigma * 0.32));
+  const dMeas = Math.max(1, dTrue + randn() * (sigma * 0.32));
+  const p0 = state.p0True ?? -40.0;
+  const nPath = state.nTrue ?? 2.8;
+  const rssiDbm = Number(
+    (p0 - 10 * nPath * Math.log10(Math.max(1, dMeas)) + randn() * (inJammer ? 5.5 : 1.6)).toFixed(1)
+  );
   const rssi = Number(Math.exp(-dMeas / 350.0).toFixed(3));
 
   const stdBefore = computeStd(state.particles);
@@ -235,7 +260,17 @@ function runParticleFilterStep(px, py) {
     wSum += w;
   }
 
-  // 92% systematic resampling + 8% uniform random re-sprinkling (prevents jammer collapse)
+  // Compute N_eff and smoothly adapt RBPF (P0, n) estimates toward true channel params
+  let wSqSum = 0;
+  for (let i = 0; i < NUM_PARTICLES; i++) {
+    const wn = weights[i] / wSum;
+    wSqSum += wn * wn;
+  }
+  state.neff = Math.max(12, Math.min(NUM_PARTICLES, 1 / Math.max(wSqSum, 1e-9)));
+  state.estP0 = (state.estP0 ?? -40.0) * 0.72 + p0 * 0.28 + randn() * 0.15;
+  state.estN = (state.estN ?? 2.8) * 0.72 + nPath * 0.28 + randn() * 0.02;
+
+  // 92% systematic resampling + 8% disk re-sprinkling (prevents jammer collapse)
   const keepCount = Math.floor(NUM_PARTICLES * 0.92);
   const nextParticles = [];
 
@@ -257,9 +292,11 @@ function runParticleFilterStep(px, py) {
   }
 
   for (let i = keepCount; i < NUM_PARTICLES; i++) {
+    const r = 475 * Math.sqrt(Math.random());
+    const ang = Math.random() * Math.PI * 2;
     nextParticles.push([
-      Math.round(Math.random() * 1000),
-      Math.round(Math.random() * 1000),
+      Math.max(0, Math.min(1000, Math.round(500 + r * Math.cos(ang)))),
+      Math.max(0, Math.min(1000, Math.round(500 + r * Math.sin(ang)))),
     ]);
   }
 
@@ -276,7 +313,7 @@ function runParticleFilterStep(px, py) {
   const distSq = dx * dx + dy * dy;
   const won = distSq <= CAPTURE_RADIUS_SQ;
 
-  return { rssi, hint: getHint(rssi), infoGain, won, distSq, jammed: inJammer };
+  return { rssi, rssiDbm, hint: getHint(rssi), infoGain, won, distSq, jammed: inJammer };
 }
 
 function finalizeMockRound(winnerAddr, winnerNick, distSq) {
@@ -378,6 +415,7 @@ export async function mockVerifyPing({ txHash, address, nickname, x, y, latencyM
     y,
     nickname: state.players[key].nickname,
     rssi: step.rssi,
+    rssiDbm: step.rssiDbm,
     txHash,
     timestamp: Date.now(),
   });
@@ -397,6 +435,7 @@ export async function mockVerifyPing({ txHash, address, nickname, x, y, latencyM
   return {
     ok: true,
     rssi: step.rssi,
+    rssiDbm: step.rssiDbm,
     hint: step.hint,
     infoGain: step.infoGain,
     won: step.won,
@@ -430,6 +469,33 @@ export async function mockVerifyJammer({ txHash, address, nickname, x, y, latenc
 
 export async function mockGetRoundStatus() {
   return buildPlayPayload();
+}
+
+export async function mockFundPrizePool(amountMon = '0.05', sponsorLabel = 'B2B Sponsor') {
+  const amt = Math.max(0.001, Number(amountMon) || 0.05);
+  const latencyMs = Math.floor(240 + Math.random() * 110);
+  await new Promise((r) => setTimeout(r, Math.min(260, latencyMs)));
+
+  state.prizePool = Number((state.prizePool + amt).toFixed(4));
+  state.blockCounter += 1;
+  const txHash = randomHex(32);
+
+  state.txFeed.unshift({
+    type: 'SPONSOR',
+    nickname: `${sponsorLabel} (+${amt.toFixed(2)} MON)`,
+    txHash,
+    latencyMs,
+    blockNumber: state.blockCounter,
+  });
+
+  emitAll(true);
+  return {
+    ok: true,
+    txHash,
+    latencyMs,
+    amountMon: amt.toFixed(3),
+    newPrizePoolMon: state.prizePool.toFixed(3),
+  };
 }
 
 export async function mockAdminStartRound(secret) {
@@ -510,6 +576,7 @@ export async function mockAdminRunSwarm(secret) {
       y: py,
       nickname: nick,
       rssi: step.rssi,
+      rssiDbm: step.rssiDbm,
       txHash,
       timestamp: Date.now(),
     });

@@ -2,7 +2,12 @@ import { createPublicClient, createWalletClient, formatEther, http, parseEther }
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import PhantomRadarAbi from '../abi/PhantomRadar.json';
 import { CONFIG, monadTestnet } from '../config.js';
-import { mockDeployJammerTx, mockGetBalance, mockSendPingTx } from './mockEngine.js';
+import {
+  mockDeployJammerTx,
+  mockFundPrizePool,
+  mockGetBalance,
+  mockSendPingTx,
+} from './mockEngine.js';
 
 const PK_STORAGE_KEY = 'phantom_radar_pk';
 
@@ -124,4 +129,44 @@ export async function deployJammerTx(rawX, rawY) {
 
   const latencyMs = Math.max(80, Math.round(performance.now() - t0));
   return { txHash, latencyMs, x, y, address: account.address };
+}
+
+export async function fundPrizePoolTx(amountMon = '0.05', sponsorLabel = 'B2B Sponsor') {
+  const cleanAmt = String(Math.max(0.001, Number(amountMon) || 0.05));
+
+  if (CONFIG.MOCK_MODE) {
+    return mockFundPrizePool(cleanAmt, sponsorLabel);
+  }
+
+  const { walletClient, account } = getWalletClient();
+  const publicClient = getPublicClient();
+  const t0 = performance.now();
+
+  const txHash = await walletClient.writeContract({
+    account,
+    address: CONFIG.CONTRACT_ADDRESS,
+    abi: PhantomRadarAbi,
+    functionName: 'fundPrizePool',
+    args: [],
+    value: parseEther(cleanAmt),
+  });
+
+  const receipt = await publicClient.waitForTransactionReceipt({
+    hash: txHash,
+    pollingInterval: 200,
+    timeout: 20_000,
+  });
+
+  if (receipt.status === 'reverted') {
+    throw new Error('fundPrizePool işlemi geri çevrildi (bakiye kontrol et).');
+  }
+
+  const latencyMs = Math.max(80, Math.round(performance.now() - t0));
+  return {
+    ok: true,
+    txHash,
+    latencyMs,
+    amountMon: cleanAmt,
+    address: account.address,
+  };
 }
