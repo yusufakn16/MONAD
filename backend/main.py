@@ -131,6 +131,11 @@ class GameEngine:
             "prizePoolMon": self.prize_pool_mon,
             "particles": self.pf.get_particles_list(),
             "uncertaintyPercent": self.pf.get_uncertainty_percent(),
+            "rfTelemetry": {
+                "neff": self.pf.last_neff,
+                "estimatedP0": self.pf.est_p0,
+                "estimatedN": self.pf.est_n,
+            },
             "pings": self.pings[-MAX_PINGS_RENDER:],
             "jammers": self._active_jammers_view(),
             "leaderboard": self._leaderboard_view(),
@@ -214,6 +219,7 @@ class GameEngine:
                     "y": y,
                     "nickname": nickname,
                     "rssi": pf_res["rssi"],
+                    "rssiDbm": pf_res["rssiDbm"],
                     "txHash": tx_hash,
                 }
             )
@@ -279,8 +285,10 @@ class GameEngine:
             "x": x,
             "y": y,
             "rssi": pf_res["rssi"],
+            "rssiDbm": pf_res["rssiDbm"],
             "hint": pf_res["hint"],
             "infoGain": pf_res["infoGain"],
+            "neff": pf_res["neff"],
             "won": won,
         }
 
