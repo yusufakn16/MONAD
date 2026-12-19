@@ -532,19 +532,14 @@ async def admin_run_swarm(req: RunSwarmRequest) -> Dict[str, Any]:
             py = int(round(500.0 + dy_c * scale))
         coords.append((i, px, py))
 
-    # Tum 12 cuzdan AYNI ANDA Monad Testnet'e paralel TX atar (Zero State Contention!)
-    raw_results = await asyncio.gather(
-        *(engine.chain.send_swarm_ping(i, px, py) for i, px, py in coords),
-        return_exceptions=True,
-    )
+    # Tum 12 cuzdan tek gasPrice + offline imza + 60ms mikro yayilimla paralel TX atar
+    swarm_results, swarm_errors = await engine.chain.send_swarm_batch(coords)
 
     sent_items = []
     blocks_seen = set()
     won_triggered = False
 
-    for item in raw_results:
-        if isinstance(item, Exception):
-            continue
+    for item in swarm_results:
         if not engine.round_active or engine.round_finishing:
             break
         blocks_seen.add(item["blockNumber"])
@@ -585,6 +580,7 @@ async def admin_run_swarm(req: RunSwarmRequest) -> Dict[str, Any]:
         "blockNumber": unique_blocks[0] if unique_blocks else None,
         "uniqueBlocks": unique_blocks,
         "won": won_triggered,
+        "errors": swarm_errors[:3],
         "transactions": sent_items,
     }
 

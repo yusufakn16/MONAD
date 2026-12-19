@@ -45,7 +45,7 @@ class MonadChainClient:
         self.swarm_accounts: List[Any] = []
         self.swarm_nonces: Dict[str, Optional[int]] = {}
         self.swarm_locks: Dict[str, asyncio.Lock] = {}
-        self.swarm_funded: bool = False
+        self.swarm_funded_set: Set[str] = set()
 
         # Mock state (sadece MOCK_MODE=true iken kullanilir)
         self._mock_round_id: int = 0
@@ -410,86 +410,141 @@ class MonadChainClient:
     # ==================== PARALEL SWARM MOTORU (90 SN VIDEO KOZU) ====================
 
     async def ensure_swarm_ready(self) -> int:
-        """12 adet gercek EVM cuzdani uretir ve ilk seferde her birine 0.02 MON yollar."""
+        """12 adet gercek EVM cuzdani uretir ve henuz fonlanmayanlara 0.02 MON yollar."""
         if not self.swarm_accounts:
             for _ in range(self.swarm_wallet_count):
                 acct = Account.create()
                 self.swarm_accounts.append(acct)
-                self.swarm_nonces[acct.address] = None
+                # Yeni uretilen cuzdanin nonce'i kesinlikle 0'dir (gereksiz RPC cagrisini onler)
+                self.swarm_nonces[acct.address] = 0
                 self.swarm_locks[acct.address] = asyncio.Lock()
 
-        if self.mock_mode or self.swarm_funded:
-            self.swarm_funded = True
+        if self.mock_mode:
+            for acct in self.swarm_accounts:
+                self.swarm_funded_set.add(acct.address)
             return len(self.swarm_accounts)
 
         value_wei = int(self.swarm_fund_mon * Decimal(10**18))
         for acct in self.swarm_accounts:
-            await self._send_sponsor_tx(
-                {"to": acct.address, "value": value_wei, "gas": 21_000}
-            )
-        self.swarm_funded = True
+            if acct.address in self.swarm_funded_set:
+                continue
+            for attempt in range(2):
+                try:
+                    await self._send_sponsor_tx(
+                        {"to": acct.address, "value": value_wei, "gas": 21_000}
+                    )
+                    self.swarm_funded_set.add(acct.address)
+                    await asyncio.sleep(0.06)
+                    break
+                except Exception:
+                    if attempt == 1:
+                        raise
+                    await asyncio.sleep(0.4)
         return len(self.swarm_accounts)
 
-    async def send_swarm_ping(self, index: int, x: int, y: int) -> Dict[str, Any]:
-        """Tek bir swarm cuzdanindan gercek paralel sendPing(x, y) TX'i yollar."""
-        acct = self.swarm_accounts[index]
-        t0 = time.perf_counter()
-
+    async def send_swarm_batch(
+        self, coords: List[Tuple[int, int, int]]
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """
+        Tum swarm TX'lerini tek gasPrice + offline imzalama + 60ms aralikli paralel yayinla
+        gonderir. Public RPC 429 rate-limit'ine takilmadan 12/12 TX'in 1-2 Monad blogunda
+        onaylanmasini saglar.
+        """
         if self.mock_mode:
-            await asyncio.sleep(0.15 + (index % 4) * 0.05)
-            latency_ms = int((time.perf_counter() - t0) * 1000)
-            return {
-                "player": acct.address,
-                "nickname": f"Sensor-{index + 1:02d}",
-                "x": x,
-                "y": y,
-                "txHash": "0x" + os.urandom(32).hex(),
-                "latencyMs": latency_ms,
-                "blockNumber": 1,
-            }
-
-        assert self.w3 is not None and self.contract is not None
-        lock = self.swarm_locks[acct.address]
-
-        async with lock:
-            def _exec_ping() -> Tuple[str, Dict[str, Any]]:
-                assert self.w3 is not None and self.contract is not None
-                nonce = self.swarm_nonces[acct.address]
-                if nonce is None:
-                    nonce = self.w3.eth.get_transaction_count(acct.address, "pending")
-
-                tx = self.contract.functions.sendPing(int(x), int(y)).build_transaction(
+            results = []
+            for idx, px, py in coords:
+                acct = self.swarm_accounts[idx]
+                results.append(
                     {
-                        "from": acct.address,
-                        "chainId": self.chain_id,
-                        "nonce": nonce,
-                        "gas": 120_000,
-                        "gasPrice": self._get_gas_price_blocking(),
+                        "player": acct.address,
+                        "nickname": f"Sensor-{idx + 1:02d}",
+                        "x": int(px),
+                        "y": int(py),
+                        "txHash": "0x" + os.urandom(32).hex(),
+                        "latencyMs": 180 + (idx % 5) * 45,
+                        "blockNumber": 1,
                     }
                 )
-                signed = acct.sign_transaction(tx)
-                try:
-                    tx_hash, receipt = self._send_signed_raw_blocking(
-                        signed.raw_transaction
-                    )
-                    self.swarm_nonces[acct.address] = nonce + 1
-                    return tx_hash, receipt or {}
-                except Exception:
-                    self.swarm_nonces[acct.address] = None
-                    raise
+            return results, []
 
-            tx_hash, receipt = await asyncio.to_thread(_exec_ping)
-            latency_ms = int((time.perf_counter() - t0) * 1000)
-            block_num = receipt.get("blockNumber", 0)
-            if isinstance(block_num, str) and block_num.startswith("0x"):
-                block_num = int(block_num, 16)
+        assert self.w3 is not None and self.contract is not None
 
-            return {
-                "player": acct.address,
-                "nickname": f"Sensor-{index + 1:02d}",
-                "x": int(x),
-                "y": int(y),
-                "txHash": tx_hash,
-                "latencyMs": latency_ms,
-                "blockNumber": int(block_num or 0),
-            }
+        # 12 ayri cagri yerine TUM batch icin TEK gas_price RPC cagrisi
+        shared_gas_price = await asyncio.to_thread(self._get_gas_price_blocking)
+
+        async def _fire_one(pos: int, index: int, px: int, py: int) -> Dict[str, Any]:
+            # Public RPC 429 rate-limit'i asmamak icin 60ms mikro yayilim (12 TX = 0.7 sn)
+            if pos > 0:
+                await asyncio.sleep(pos * 0.06)
+
+            acct = self.swarm_accounts[index]
+            lock = self.swarm_locks[acct.address]
+            t0 = time.perf_counter()
+
+            async with lock:
+                last_err: Optional[Exception] = None
+                for attempt in range(3):
+                    try:
+                        def _exec_ping() -> Tuple[str, Dict[str, Any]]:
+                            assert self.w3 is not None and self.contract is not None
+                            nonce = self.swarm_nonces.get(acct.address)
+                            if nonce is None:
+                                nonce = self.w3.eth.get_transaction_count(
+                                    acct.address, "pending"
+                                )
+
+                            tx = self.contract.functions.sendPing(
+                                int(px), int(py)
+                            ).build_transaction(
+                                {
+                                    "from": acct.address,
+                                    "chainId": self.chain_id,
+                                    "nonce": nonce,
+                                    "gas": 120_000,
+                                    "gasPrice": shared_gas_price,
+                                }
+                            )
+                            signed = acct.sign_transaction(tx)
+                            tx_hash, receipt = self._send_signed_raw_blocking(
+                                signed.raw_transaction
+                            )
+                            self.swarm_nonces[acct.address] = nonce + 1
+                            return tx_hash, receipt or {}
+
+                        tx_hash, receipt = await asyncio.to_thread(_exec_ping)
+                        latency_ms = int((time.perf_counter() - t0) * 1000)
+                        block_num = receipt.get("blockNumber", 0)
+                        if isinstance(block_num, str) and block_num.startswith("0x"):
+                            block_num = int(block_num, 16)
+
+                        return {
+                            "player": acct.address,
+                            "nickname": f"Sensor-{index + 1:02d}",
+                            "x": int(px),
+                            "y": int(py),
+                            "txHash": tx_hash,
+                            "latencyMs": latency_ms,
+                            "blockNumber": int(block_num or 0),
+                        }
+                    except Exception as exc:
+                        last_err = exc
+                        err_txt = str(exc).lower()
+                        if "nonce" in err_txt or "underpriced" in err_txt:
+                            self.swarm_nonces[acct.address] = None
+                        await asyncio.sleep(0.35 * (attempt + 1))
+
+                raise last_err or RuntimeError("Swarm ping basarisiz")
+
+        raw_results = await asyncio.gather(
+            *(_fire_one(pos, idx, px, py) for pos, (idx, px, py) in enumerate(coords)),
+            return_exceptions=True,
+        )
+
+        successes: List[Dict[str, Any]] = []
+        errors: List[str] = []
+        for item in raw_results:
+            if isinstance(item, Exception):
+                errors.append(str(item))
+            else:
+                successes.append(item)
+        return successes, errors
