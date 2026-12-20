@@ -12,13 +12,6 @@ Phantom Radar, Monad Blitz Kayseri v2 için geliştirdiğimiz çok oyunculu bir 
 
 Backend ayrıca 12 ayrı test cüzdanıyla ping göndermeyi denemek için bir Swarm akışı sunar. Prototipte sinyal ölçümleri simüle edilir. Bu çalışma, gerçek RF/BLE ve SDR ölçümlerini arama kurtarma tatbikatlarına ve saha sensör ağlarına bağlamak için altyapı sağlar.
 
-## Monad Testnet
-
-- Ağ kimliği `10143`
-- Kontrat adresi `0x5F4c37C2936019A74186bcc699Be3642AeFBc210`
-- [Doğrulanmış kaynak kodu — MonadVision](https://testnet.monadvision.com/address/0x5F4c37C2936019A74186bcc699Be3642AeFBc210?tab=Contract) · [Monadscan](https://testnet.monadscan.com/address/0x5F4c37C2936019A74186bcc699Be3642AeFBc210#code)
-- [Başarılı tur kapanışı ve ödül işlemi](https://testnet.monadvision.com/tx/0xd94008c4880a9b3cbd65fb02008b11feb7573f48f983c245df758d3ec10b3740)
-
 ## Depo yapısı
 
 | Klasör | İçerik |
