@@ -2,7 +2,7 @@
 
 Phantom Radar, Monad Blitz Kayseri v2 için geliştirdiğimiz çok oyunculu bir sinyal bulma tatbikatıdır. Oyuncular telefonlarından haritaya ping gönderir. Sahne ekranındaki radar, gelen ölçümlerle gizli sinyal kaynağının tahmini konumunu günceller.
 
-[Canlı demo — Sahne](https://phantom-radar-navy.vercel.app/stage) · [Oyuncu ekranı](https://phantom-radar-navy.vercel.app/play)
+[Canlı demo — Sahne](https://phantom-radar-navy.vercel.app/stage)
 
 ## Nasıl çalışır?
 
